@@ -99,6 +99,7 @@ export interface ColumnModifier {
 }
 
 export type ChartRateTimeUnit = 'second' | 'minute' | 'hour' | 'day' | 'week';
+export interface ChartRateSpan { size: number; unit?: ChartRateTimeUnit }
 export type ChartFilterType = 'multi' | 'single' | 'range';
 
 export interface ChartFilterConfig {
@@ -116,7 +117,9 @@ export interface ChartConfig {
   groupBy?: string;
   aggregate: AggregateFunc;
   yTransform?: 'cumulative' | 'rate';
-  rateXStep?: { size: number; unit?: ChartRateTimeUnit };
+  rateXStep?: ChartRateSpan;
+  rateSmoothing?: ChartRateSpan;
+  rateSource?: 'cumulative-sum';
   /** @deprecated use yTransform */
   cumulativeY?: boolean;
   xLabel?: string;

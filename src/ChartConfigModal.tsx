@@ -1,7 +1,7 @@
 import { useCallback, useId, useRef, useState } from 'react';
 import type { FC } from 'react';
 import Select from 'react-select';
-import { getChartYTransform, getRateXAxisKind, hasChartAxes } from './chartData';
+import { formatChartRateSpan, getChartYTransform, getRateXAxisKind, hasChartAxes } from './chartData';
 import { getChartRangeKind, getSavedChartFilters } from './chartFilters';
 import { ChartRateConfig } from './ChartRateConfig';
 import { ColumnExpressionSelect } from './ColumnExpressionSelect';
@@ -178,13 +178,12 @@ export const ChartConfigModal: FC<{
   const isRate = yTransform === 'rate';
   const aggregateOption = isRate ? RATE_OPTION : (hasAxes ? AXIS_AGGREGATE_OPTIONS : AGGREGATE_OPTIONS)
     .find(option => option.transform === yTransform && option.aggregate === draft.aggregate);
-  const rateXAxisKind = hasAxes ? getRateXAxisKind(draft.xColumn, allPaths) : undefined;
+  const rateXAxisKind = hasAxes ? getRateXAxisKind(draft.xColumn, allPaths, draft.groupBy) : undefined;
   const invalidRate = isRate && !rateXAxisKind;
   const rateStepSize = draft.rateXStep?.size ?? 1;
   const validRateStep = rateStepSize > 0 && Number.isFinite(rateStepSize);
-  const rateTimeUnit = draft.rateXStep?.unit ?? 'day';
-  const rateUnitLabel = rateXAxisKind === 'date' ? rateTimeUnit : 'X unit';
-  const rateAggregateLabel = RATE_AGGREGATE_OPTIONS.find(option => option.value === draft.aggregate)?.label;
+  const rateAggregateLabel = draft.rateSource === 'cumulative-sum' ? 'Cumulative sum'
+    : RATE_AGGREGATE_OPTIONS.find(option => option.value === draft.aggregate)?.label;
   const needsYCol = draft.aggregate !== 'count' && (draft.aggregate !== 'none' || isRate);
   const showValueFormat = needsYCol && !!draft.yColumn;
   const xColumnLabel = hasAxes ? 'X column' : 'Slice column';
@@ -211,9 +210,8 @@ export const ChartConfigModal: FC<{
     closeRateConfig();
     requestAnimationFrame(() => xColumnRef.current?.querySelector<HTMLElement>('[role="combobox"]')?.focus());
   };
-  const changeXColumn = (expression: string) => {
-    set('xColumn', expression);
-    if (awaitingRateX && hasAxes && getRateXAxisKind(expression, allPaths)) {
+  const continueRateConfig = (xColumn: string, groupBy: string | undefined) => {
+    if (awaitingRateX && hasAxes && getRateXAxisKind(xColumn, allPaths, groupBy)) {
       setAwaitingRateX(false);
       setConfiguringRate(true);
     }
@@ -318,7 +316,10 @@ export const ChartConfigModal: FC<{
                     columns={allPaths}
                     value={draft.xColumn}
                     label={xColumnLabel}
-                    onChange={changeXColumn}
+                    onChange={expression => {
+                      set('xColumn', expression);
+                      continueRateConfig(expression, draft.groupBy);
+                    }}
                   />
                 </div>
                 {hasAxes && (
@@ -385,7 +386,8 @@ export const ChartConfigModal: FC<{
             </div>
             {hasAxes && (invalidRate || awaitingRateX) && (
               <p className="chart-config-hint" id={id + '-aggregate-hint'}>
-                Choose a numeric X column or a date column set to raw values, Year, or Year-Month to configure the rate.
+                Choose a numeric X column or set a date column to Raw value, Year, or Year-Month.
+                Week of year and Day of year also work when grouped by Year of the same date column.
               </p>
             )}
             {yTransform === 'cumulative' && (
@@ -395,7 +397,8 @@ export const ChartConfigModal: FC<{
               <div className="chart-config-filters-header">
                 {rateXAxisKind && validRateStep && (
                   <p className="chart-config-hint">
-                    {rateAggregateLabel} per {rateStepSize} {rateUnitLabel}{rateStepSize === 1 ? '' : 's'}
+                    {rateAggregateLabel} per {formatChartRateSpan(rateXAxisKind, draft.rateXStep)}
+                    {draft.rateSmoothing && ` · Smoothed over ${formatChartRateSpan(rateXAxisKind, draft.rateSmoothing)}`}
                   </p>
                 )}
                 <button type="button" className="btn-secondary btn-sm" onClick={() => setConfiguringRate(true)}>
@@ -433,7 +436,11 @@ export const ChartConfigModal: FC<{
                   value={draft.groupBy ?? ''}
                   label="Group by"
                   placeholder="None"
-                  onChange={expression => set('groupBy', expression || undefined)}
+                  onChange={expression => {
+                    const groupBy = expression || undefined;
+                    set('groupBy', groupBy);
+                    continueRateConfig(draft.xColumn, groupBy);
+                  }}
                 />
               </div>
               {canStack && (
@@ -512,11 +519,14 @@ export const ChartConfigModal: FC<{
           aggregate={draft.aggregate}
           aggregateOptions={RATE_AGGREGATE_OPTIONS}
           rateXStep={draft.rateXStep}
+          rateSmoothing={draft.rateSmoothing}
+          rateSource={isRate ? draft.rateSource
+            : yTransform === 'cumulative' && draft.aggregate === 'sum' ? 'cumulative-sum' : undefined}
           rateXAxisKind={rateXAxisKind}
           onClose={closeRateConfig}
           onChooseXColumn={chooseXColumn}
-          onApply={(aggregate, rateXStep) => {
-            setDraft(d => ({ ...d, aggregate, yTransform: 'rate', rateXStep, cumulativeY: undefined }));
+          onApply={(aggregate, rateXStep, rateSmoothing, rateSource) => {
+            setDraft(d => ({ ...d, aggregate, yTransform: 'rate', rateXStep, rateSmoothing, rateSource, cumulativeY: undefined }));
             closeRateConfig();
           }}
         />

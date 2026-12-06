@@ -1,7 +1,7 @@
-import { cumsum, extent } from 'd3-array';
+import { bisector, cumsum, extent } from 'd3-array';
 import { millisecondsInDay, millisecondsInHour, millisecondsInMinute, millisecondsInSecond, millisecondsInWeek } from 'date-fns/constants';
 import { parseISO } from 'date-fns/parseISO';
-import type { AggregateFunc, ChartConfig, ChartRateTimeUnit, DateFeature, Row } from './types';
+import type { AggregateFunc, ChartConfig, ChartRateSpan, ChartRateTimeUnit, DateFeature, Row } from './types';
 import { applyDateFeature, parseColumnExpression } from './columnExpressions';
 import type { ColumnPath } from './columnExpressions';
 
@@ -124,33 +124,39 @@ export const RATE_TIME_UNITS: ReadonlyArray<{ value: ChartRateTimeUnit; label: s
   { value: 'week', label: 'Weeks', milliseconds: millisecondsInWeek },
 ];
 
-interface RateStep {
-  axis: RateXAxisKind;
+interface RateScale {
   size: number;
   unitSize: number;
   label: string;
 }
 
-function getRateStep(axis: RateXAxisKind, config: ChartConfig): RateStep {
-  const configuredSize = config.rateXStep?.size ?? 1;
+function getRateScale(axis: RateXAxisKind, span?: ChartRateSpan): RateScale {
+  const configuredSize = span?.size ?? 1;
   const size = Number.isFinite(configuredSize) && configuredSize > 0 ? configuredSize : 1;
   const timeUnit = axis === 'date'
-    ? RATE_TIME_UNITS.find(unit => unit.value === config.rateXStep?.unit) ?? DEFAULT_RATE_TIME_UNIT
+    ? RATE_TIME_UNITS.find(unit => unit.value === span?.unit) ?? DEFAULT_RATE_TIME_UNIT
     : undefined;
   const unit = timeUnit?.value ?? 'X unit';
   return {
-    axis,
     size,
     unitSize: timeUnit?.milliseconds ?? 1,
     label: size === 1 ? unit : `${size.toLocaleString(undefined, { maximumSignificantDigits: 15 })} ${unit}s`,
   };
 }
 
-export function getRateXAxisKind(xColumn: string, columns: ColumnPath[]): RateXAxisKind | undefined {
+export function formatChartRateSpan(axis: RateXAxisKind, span?: ChartRateSpan): string {
+  return getRateScale(axis, span).label;
+}
+
+export function getRateXAxisKind(xColumn: string, columns: ColumnPath[], groupBy?: string): RateXAxisKind | undefined {
   const { col, feature } = parseColumnExpression(xColumn);
   const type = columns.find(column => column.path === col)?.type;
   if (type === 'date' || type === 'datetime') {
     if (!feature || feature === 'year' || feature === 'yearmonth') return 'date';
+    if ((feature === 'week' || feature === 'dayofyear') && groupBy) {
+      const group = parseColumnExpression(groupBy);
+      if (group.col === col && group.feature === 'year') return 'date';
+    }
   } else if (!feature && (type === 'integer' || type === 'decimal' || type === 'calculated')) {
     return 'number';
   }
@@ -159,6 +165,12 @@ export function getRateXAxisKind(xColumn: string, columns: ColumnPath[]): RateXA
 function rateXPosition(label: string, kind: RateXAxisKind, feature: DateFeature | null): number {
   if (!label.trim()) return NaN;
   if (kind === 'number') return Number(label);
+  if (feature === 'week' || feature === 'dayofyear') {
+    const ordinal = Number(label);
+    const max = feature === 'week' ? 54 : 366;
+    if (!Number.isInteger(ordinal) || ordinal < 1 || ordinal > max) return NaN;
+    return ordinal * (feature === 'week' ? millisecondsInWeek : millisecondsInDay);
+  }
 
   const iso = feature === 'year' ? `${label}-01-01` : label;
   const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(iso);
@@ -173,13 +185,13 @@ function aggregateData(
   groupBy: string | undefined,
   resolveColumnPath: (tableName: string, row: Row, path: string) => string,
   tableName: string,
-  { allRows, rateStep, cumulative }: {
+  { allRows, rateAxis, cumulative }: {
     allRows?: Row[]; // Full unfiltered rows determine the complete X domain.
-    rateStep?: RateStep;
+    rateAxis?: RateXAxisKind;
     cumulative: boolean;
   },
-): { data: ChartDatum[]; seriesKeys: string[] } {
-  if (!xCol) return { data: [], seriesKeys: [] };
+): { data: ChartDatum[]; seriesKeys: string[]; positions: number[] } {
+  if (!xCol) return { data: [], seriesKeys: [], positions: [] };
 
   const xExpr = parseColumnExpression(xCol);
   const groupExpr = groupBy ? parseColumnExpression(groupBy) : null;
@@ -187,7 +199,7 @@ function aggregateData(
   const domain = new Map<string | number, string>();
   const getX = (row: Row) => {
     const label = extractValue(row, xExpr);
-    const key = rateStep ? rateXPosition(label, rateStep.axis, xExpr.feature) : label;
+    const key = rateAxis ? rateXPosition(label, rateAxis, xExpr.feature) : label;
     if (typeof key === 'number' && !Number.isFinite(key)) return undefined;
     if (!domain.has(key)) domain.set(key, label);
     return key;
@@ -197,12 +209,13 @@ function aggregateData(
   const ungroupedKey = yCol || 'value';
   const keys = new Set(groupExpr ? [] : [ungroupedKey]);
   const groups = new Map<string | number, Map<string, Aggregate>>();
+  const strictNumbers = rateAxis && !cumulative;
   for (const row of rows) {
     const x = getX(row);
     if (x === undefined) continue;
     const raw = agg === 'count' ? '' : resolveColumnPath(tableName, row, yCol);
-    const value = agg === 'count' ? 1 : rateStep ? Number(raw.trim() || NaN) : toNum(raw);
-    if (rateStep && !Number.isFinite(value)) continue;
+    const value = agg === 'count' ? 1 : strictNumbers ? Number(raw.trim() || NaN) : toNum(raw);
+    if (rateAxis && !Number.isFinite(value)) continue;
     const series = groupExpr ? extractValue(row, groupExpr) : ungroupedKey;
     keys.add(series);
     let bucket = groups.get(x);
@@ -214,29 +227,61 @@ function aggregateData(
   }
 
   const xOrder = [...domain.entries()];
-  if (rateStep) xOrder.sort(([a], [b]) => Number(a) - Number(b));
+  if (rateAxis) xOrder.sort(([a], [b]) => Number(a) - Number(b));
   else if (xExpr.feature) xOrder.sort(([, a], [, b]) => dimSortKey(a, xCol).localeCompare(dimSortKey(b, xCol)));
 
   const seriesKeys = [...keys];
-  const previous = new Map<string, { x: number; y: number }>();
   const data = xOrder.map(([x, label]) => ({
     x: label,
     values: seriesKeys.map(series => {
       const group = groups.get(x)?.get(series);
-      if (cumulative && !group) return null;
-      const y = aggregateValue(group, agg);
-      if (!rateStep || typeof x === 'string') return y;
-      if (!group || !Number.isFinite(y)) return null;
-
-      const prior = previous.get(series);
-      previous.set(series, { x, y });
-      if (!prior) return null;
-      const steps = (x - prior.x) / rateStep.unitSize / rateStep.size;
-      const rate = (y - prior.y) / steps;
-      return Number.isFinite(rate) ? rate : null;
+      return (cumulative || rateAxis) && !group ? null : aggregateValue(group, agg);
     }),
   }));
-  return { data, seriesKeys };
+  return { data, seriesKeys, positions: rateAxis ? xOrder.map(([x]) => Number(x)) : [] };
+}
+
+interface RateObservation { x: number; y: number }
+
+const findPastWindowStart = bisector((point: RateObservation) => point.x).right;
+
+function interpolateWindowStart(observations: RateObservation[], x: number): number | undefined {
+  const after = findPastWindowStart(observations, x);
+  if (!after) return undefined;
+  const earlier = observations[after - 1];
+  if (earlier.x === x) return earlier.y;
+  const later = observations[after];
+  if (!later) return undefined;
+  const fraction = (x - earlier.x) / (later.x - earlier.x);
+  return earlier.y + fraction * (later.y - earlier.y);
+}
+
+function applySeriesRates(data: ChartDatum[], positions: number[], index: number, scale: RateScale, window: number) {
+  const history: RateObservation[] = [];
+  let previous: RateObservation | undefined;
+  for (let i = 0; i < data.length; i++) {
+    const y = data[i].values[index];
+    if (y === null || !Number.isFinite(y)) {
+      data[i].values[index] = null;
+      continue;
+    }
+    const x = positions[i];
+    let fromY = previous?.y;
+    let gap = previous ? x - previous.x : 0;
+    if (window > 0) {
+      history.push({ x, y });
+      const start = x - window;
+      // Wait for a full window, and interpolate when its start falls between observations.
+      fromY = start < x ? interpolateWindowStart(history, start) : undefined;
+      gap = window;
+    } else {
+      previous = { x, y };
+    }
+
+    const steps = gap / scale.unitSize / scale.size;
+    const rate = fromY === undefined || !steps ? NaN : (y - fromY) / steps;
+    data[i].values[index] = Number.isFinite(rate) ? rate : null;
+  }
 }
 
 export function hasChartAxes(type: ChartConfig['type']): boolean {
@@ -261,16 +306,18 @@ export function buildPlotData(
 ): { data: ChartDatum[]; seriesKeys: string[]; rateUnit?: string } {
   if (config.type === 'table') return { data: [], seriesKeys: [] };
   const transform = getChartYTransform(config);
-  const rateAxis = transform === 'rate' ? getRateXAxisKind(config.xColumn, getColumnPaths(config.table)) : undefined;
+  const rateAxis = transform === 'rate' ? getRateXAxisKind(config.xColumn, getColumnPaths(config.table), config.groupBy) : undefined;
   if (transform === 'rate' && !rateAxis) return { data: [], seriesKeys: [] };
-  const rateStep = rateAxis ? getRateStep(rateAxis, config) : undefined;
+  const rateScale = rateAxis ? getRateScale(rateAxis, config.rateXStep) : undefined;
+  const rateOfCumulative = !!rateAxis && config.rateSource === 'cumulative-sum';
+  const cumulative = transform === 'cumulative' || rateOfCumulative;
 
-  const { data, seriesKeys } = aggregateData(
-    rows, config.xColumn, config.yColumn, config.aggregate, config.groupBy,
-    resolveColumnPath, config.table, { allRows, rateStep, cumulative: transform === 'cumulative' },
+  const { data, seriesKeys, positions } = aggregateData(
+    rows, config.xColumn, config.yColumn, rateOfCumulative ? 'sum' : config.aggregate, config.groupBy,
+    resolveColumnPath, config.table, { allRows, rateAxis, cumulative },
   );
 
-  if (transform === 'cumulative') {
+  if (cumulative) {
     seriesKeys.forEach((_, seriesIndex) => {
       const [first, last] = extent(data, (point, index) => point.values[seriesIndex] !== null ? index : undefined);
       if (first === undefined || last === undefined) return;
@@ -280,7 +327,14 @@ export function buildPlotData(
     });
   }
 
-  return { data, seriesKeys, rateUnit: rateStep?.label };
+  if (rateAxis && rateScale) {
+    const smoothing = config.rateSmoothing;
+    const window = smoothing && Number.isFinite(smoothing.size) && smoothing.size > 0
+      ? smoothing.size * getRateScale(rateAxis, smoothing).unitSize : 0;
+    seriesKeys.forEach((_, index) => applySeriesRates(data, positions, index, rateScale, window));
+  }
+
+  return { data, seriesKeys, rateUnit: rateScale?.label };
 }
 
 // ── Pivot table data builder ─────────────────────────────────────────────────
