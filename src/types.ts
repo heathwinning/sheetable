@@ -98,6 +98,8 @@ export interface ColumnModifier {
   suffix?: string;
 }
 
+export type ChartRateTimeUnit = 'second' | 'minute' | 'hour' | 'day' | 'week';
+
 export interface ChartConfig {
   id: string;
   title: string;
@@ -107,6 +109,10 @@ export interface ChartConfig {
   yColumn: string;
   groupBy?: string;
   aggregate: AggregateFunc;
+  yTransform?: 'cumulative' | 'rate';
+  rateXStep?: { size: number; unit?: ChartRateTimeUnit };
+  /** @deprecated use yTransform */
+  cumulativeY?: boolean;
   xLabel?: string;
   yLabel?: string;
   tableRows?: string[];

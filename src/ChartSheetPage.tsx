@@ -1,4 +1,5 @@
 import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react';
+import { parseISO } from 'date-fns/parseISO';
 import { useSheetRows } from './useSheetRows';
 import { useParams, useSearchParams } from 'react-router-dom';
 import Select from 'react-select';
@@ -18,263 +19,21 @@ import { sharedDefaultColDef } from './gridDefaults';
 import { SelectionSumBar } from './SelectionSumBar';
 import type { SelectionStats } from './SelectionSumBar';
 import type { UseAppStateReturn } from './useAppState';
-import type { ChartConfig, ChartLayoutItem, ChartType, AggregateFunc, Row, DateFeature } from './types';
+import type { ChartConfig, ChartLayoutItem, Row } from './types';
 import { applyChartValueFormat } from './chartFormat';
-import { ColumnExpressionSelect } from './ColumnExpressionSelect';
-import { DATE_FEATURES, applyDateFeature, applyColumnExpression, formatColumnExpression, getFeature, stripFeature, parseColumnExpression } from './columnExpressions';
+import { applyChartFilter, buildPivotTable, buildPlotData, dimSortKey, getChartYTransform, type ChartDatum } from './chartData';
+import { ChartConfigModal } from './ChartConfigModal';
+import { DATE_FEATURES, applyColumnExpression, formatColumnExpression, getFeature, stripFeature } from './columnExpressions';
 
 const RGL = WidthProvider(GridLayout);
 const CHART_COLORS = ['#6366f1', '#22d3ee', '#f59e0b', '#10b981', '#ef4444', '#8b5cf6', '#f97316', '#06b6d4'];
 
-// ── Row filtering ─────────────────────────────────────────────────────────────
-
-function applyChartFilter(
-  rows: Row[],
-  filters: { column: string; values: string[] }[],
-  resolve: (table: string, row: Row, path: string) => string,
-  table: string,
-): Row[] {
-  let result = rows;
-  for (const { column, values } of filters) {
-    if (!column || values.length === 0) continue;
-    const lower = values.map(v => v.toLowerCase());
-    result = result.filter(row => lower.includes(applyColumnExpression(resolve(table, row, stripFeature(column)), column).trim().toLowerCase()));
-  }
-  return result;
-}
-
-// ── Aggregation ──────────────────────────────────────────────────────────────
-
-function toNum(v: unknown): number {
-  const n = Number(v);
-  return Number.isNaN(n) ? 0 : n;
-}
-
-interface Aggregate {
-  value: number;
-  count: number;
-}
-
-function addToAggregate(group: Aggregate, value: number, kind: AggregateFunc) {
-  if (group.count++ === 0) {
-    group.value = value;
-    return;
-  }
-  switch (kind) {
-    case 'sum':
-    case 'avg': group.value += value; break;
-    case 'min': group.value = Math.min(group.value, value); break;
-    case 'max': group.value = Math.max(group.value, value); break;
-  }
-}
-
-function addValue<K>(groups: Map<K, Aggregate>, key: K, value: number, kind: AggregateFunc) {
-  let group = groups.get(key);
-  if (!group) {
-    group = { value: 0, count: 0 };
-    groups.set(key, group);
-  }
-  addToAggregate(group, value, kind);
-}
-
-function aggregateValue(group: Aggregate | undefined, kind: AggregateFunc): number {
-  if (!group?.count) return 0;
-  if (kind === 'count') return group.count;
-  if (kind === 'avg') return group.value / group.count;
-  return group.value;
-}
-
-interface ChartDatum {
-  x: string;
-  values: number[];
-}
+const MONTH_YEAR_FORMAT = new Intl.DateTimeFormat(undefined, { month: 'short', year: 'numeric' });
+const RATE_FORMAT = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 6 });
 
 // Format a numeric value using chartFormat (calc + template), falling back to legacy ColumnModifier
 function formatValue(n: number, config: Pick<ChartConfig, 'valueFormat' | 'yModifier'>): string {
   return applyChartValueFormat(n, config);
-}
-
-// MONTH_ORDER maps locale month names (any locale) to their 1-based number for sorting
-const MONTH_ORDER: Record<string, number> = {};
-for (let m = 0; m < 12; m++) {
-  const name = new Date(2000, m, 1).toLocaleString('default', { month: 'long' }).toLowerCase();
-  MONTH_ORDER[name] = m + 1;
-}
-const DOW_ORDER: Record<string, number> = {};
-for (let d = 0; d < 7; d++) {
-  const date = new Date(2000, 0, 2 + d); // Jan 2 2000 = Sunday
-  const name = date.toLocaleString('default', { weekday: 'long' }).toLowerCase();
-  DOW_ORDER[name] = d;
-}
-
-/**
- * Returns a sort key for a dimension value.
- * For date features where lexical order is wrong (month name, dayofweek,
- * yearmonth) this returns a zero-padded numeric key so localeCompare gives
- * chronological order.
- */
-function dimSortKey(val: string, dim: string): string {
-  if (!val) return '';
-  if (dim.endsWith(':yearmonth')) return val; // already YYYY-MM-01
-  if (dim.endsWith(':month')) {
-    const n = MONTH_ORDER[val.toLowerCase()];
-    return n !== undefined ? String(n).padStart(2, '0') : val.toLowerCase();
-  }
-  if (dim.endsWith(':dayofweek')) {
-    const n = DOW_ORDER[val.toLowerCase()];
-    return n !== undefined ? String(n) : val.toLowerCase();
-  }
-  // year, quarter, monthnum, week, day, hour — raw value is already zero-padded or ISO
-  return val.toLowerCase();
-}
-
-const MONTH_YEAR_FORMAT = new Intl.DateTimeFormat(undefined, { month: 'short', year: 'numeric' });
-
-function makeExtractor(
-  tableName: string,
-  resolveColumnPath: (tableName: string, row: Row, path: string) => string,
-  stripRefSuffix: boolean,
-) {
-  const featureCache = new Map<string, string>();
-  const rowCache = new WeakMap<Row, Map<string, string>>();
-  return (row: Row, expr: { col: string; feature: DateFeature | null }): string => {
-    let perRow = rowCache.get(row);
-    if (!perRow) { perRow = new Map(); rowCache.set(row, perRow); }
-    const cacheKey = expr.feature ? `${expr.col}:${expr.feature}` : expr.col;
-    const cached = perRow.get(cacheKey);
-    if (cached !== undefined) return cached;
-    const raw = resolveColumnPath(tableName, row, expr.col);
-    let result: string;
-    if (!raw) result = '';
-    else if (!expr.feature) result = stripRefSuffix && raw.includes(' · ') ? raw.split(' · ')[0] : raw;
-    else {
-      const featureKey = `${expr.feature}\0${raw}`;
-      let hit = featureCache.get(featureKey);
-      if (hit === undefined) { hit = applyDateFeature(raw, expr.feature); featureCache.set(featureKey, hit); }
-      result = hit;
-    }
-    perRow.set(cacheKey, result);
-    return result;
-  };
-}
-
-function aggregateData(
-  rows: Row[],
-  xCol: string,
-  yCol: string,
-  agg: AggregateFunc,
-  groupBy: string | undefined,
-  resolveColumnPath: (tableName: string, row: Row, path: string) => string,
-  tableName: string,
-  allRows?: Row[], // full unfiltered rows — used to determine complete X domain
-): { data: ChartDatum[]; seriesKeys: string[] } {
-  if (!xCol) return { data: [], seriesKeys: [] };
-
-  const xExpr = parseColumnExpression(xCol);
-  const groupExpr = groupBy ? parseColumnExpression(groupBy) : null;
-  const extractValue = makeExtractor(tableName, resolveColumnPath, false);
-  const domain = new Set<string>();
-  for (const row of allRows ?? rows) domain.add(extractValue(row, xExpr));
-
-  const ungroupedKey = yCol || 'value';
-  const keys = new Set(groupExpr ? [] : [ungroupedKey]);
-  const groups = new Map<string, Map<string, Aggregate>>();
-  for (const row of rows) {
-    const x = extractValue(row, xExpr);
-    const series = groupExpr ? extractValue(row, groupExpr) : ungroupedKey;
-    keys.add(series);
-    let bucket = groups.get(x);
-    if (!bucket) {
-      bucket = new Map();
-      groups.set(x, bucket);
-    }
-    const value = agg === 'count' ? 1 : toNum(resolveColumnPath(tableName, row, yCol));
-    addValue(bucket, series, value, agg);
-  }
-
-  const xOrder = [...domain];
-  if (xExpr.feature) xOrder.sort((a, b) => dimSortKey(a, xCol).localeCompare(dimSortKey(b, xCol)));
-  const seriesKeys = [...keys];
-  const data = xOrder.map(x => ({
-    x,
-    values: seriesKeys.map(series => aggregateValue(groups.get(x)?.get(series), agg)),
-  }));
-  return { data, seriesKeys };
-}
-
-// ── Pivot table data builder ─────────────────────────────────────────────────
-
-interface PivotResult {
-  rowDims: string[];        // display labels for row dimension headers
-  colDims: string[];        // display labels for column dimension headers
-  rowKeys: string[][];      // unique combos of row dimension values, in order
-  colKeys: string[][];      // unique combos of col dimension values, in order (empty if no colDims)
-  cells: Map<string, number>; // `rowJoined\1colJoined` -> aggregated value
-  rowTotals: Map<string, number>; // rowJoined -> row total
-  colTotals: Map<string, number>; // colJoined -> col total
-  grandTotal: number;
-}
-
-function buildPivotTable(
-  rows: Row[],
-  rowDims: string[],
-  colDims: string[],
-  yCol: string,
-  agg: AggregateFunc,
-  resolveColumnPath: (tableName: string, row: Row, path: string) => string,
-  tableName: string,
-): PivotResult {
-  const extractVal = makeExtractor(tableName, resolveColumnPath, true);
-
-  const rowExprs = rowDims.map(parseColumnExpression);
-  const colExprs = colDims.map(parseColumnExpression);
-
-  const rowKeyOrder: string[] = [];
-  const rowKeyMap = new Map<string, string[]>();
-  const colKeyOrder: string[] = [];
-  const colKeyMap = new Map<string, string[]>();
-  const cellAggregates = new Map<string, Aggregate>();
-  const rowAggregates = new Map<string, Aggregate>();
-  const colAggregates = new Map<string, Aggregate>();
-  const overall: Aggregate = { value: 0, count: 0 };
-
-  for (const row of rows) {
-    const rowVals = rowExprs.map(e => extractVal(row, e));
-    const colVals = colExprs.map(e => extractVal(row, e));
-    const rowJoined = rowVals.join('\0');
-    const colJoined = colVals.join('\0');
-
-    if (!rowKeyMap.has(rowJoined)) { rowKeyOrder.push(rowJoined); rowKeyMap.set(rowJoined, rowVals); }
-    if (colExprs.length > 0 && !colKeyMap.has(colJoined)) { colKeyOrder.push(colJoined); colKeyMap.set(colJoined, colVals); }
-
-    const value = agg === 'count' ? 1 : toNum(yCol ? resolveColumnPath(tableName, row, yCol) : '');
-    const cellKey = `${rowJoined}\x01${colJoined}`;
-    addValue(cellAggregates, cellKey, value, agg);
-    addValue(rowAggregates, rowJoined, value, agg);
-    if (colExprs.length > 0) addValue(colAggregates, colJoined, value, agg);
-    addToAggregate(overall, value, agg);
-  }
-
-  const totals = (groups: Map<string, Aggregate>) =>
-    new Map([...groups].map(([key, group]) => [key, aggregateValue(group, agg)]));
-  const cells = totals(cellAggregates);
-  const rowTotals = totals(rowAggregates);
-  const colTotals = totals(colAggregates);
-  const grandTotal = aggregateValue(overall, agg);
-
-  // Derive display labels for dimension headers (strip :feature suffix for header)
-  const dimLabel = (d: string) => d.includes(':') ? d.split(':')[0] : d;
-
-  return {
-    rowDims: rowDims.map(dimLabel),
-    colDims: colDims.map(dimLabel),
-    rowKeys: rowKeyOrder.map(k => rowKeyMap.get(k)!),
-    colKeys: colKeyOrder.map(k => colKeyMap.get(k)!),
-    cells,
-    rowTotals,
-    colTotals,
-    grandTotal,
-  };
 }
 
 // helper: format a pivot display value (handles yearmonth -> MMM YYYY)
@@ -542,13 +301,14 @@ const ChartRendererInner: React.FC<{
   config: ChartConfig;
   data: ChartDatum[];
   seriesKeys: string[];
+  rateUnit?: string;
   rows?: Row[];
   resolveColumnPath?: (tableName: string, row: Row, path: string) => string;
   getColumnPaths?: (tableId: string) => { path: string; label: string; type?: string }[];
   onSortChange?: (sort: { key: string; dir: 'asc' | 'desc' } | undefined) => void;
   revision?: number;
   report?: boolean;
-}> = ({ config, data, seriesKeys, rows, resolveColumnPath, getColumnPaths, report }) => {
+}> = ({ config, data, seriesKeys, rateUnit, rows, resolveColumnPath, getColumnPaths, report }) => {
   if (config.type === 'table') {
     const rowDims = config.tableRows?.length ? config.tableRows : (config.xColumn ? [config.xColumn] : []);
     const colDims = config.tableColumns?.length ? config.tableColumns : (config.groupBy ? [config.groupBy] : []);
@@ -757,15 +517,20 @@ const ChartRendererInner: React.FC<{
       : <PivotTableGrid config={config} colDefs={colDefs} rowData={rowData} totalRow={totalRow} />;
   }
 
-  if (data.length === 0) {
+  const isRate = getChartYTransform(config) === 'rate';
+  const noRateValues = isRate && !data.some(point => point.values.some(value => value !== null));
+  if (data.length === 0 || noRateValues) {
+    const message = !isRate ? 'No data' : rateUnit
+      ? 'Rate of change needs at least two observations at different X values in a series.'
+      : 'Choose a numeric or date X column for rate of change.';
     return (
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--color-text-muted)', fontSize: 13 }}>
-        No data
+        {message}
       </div>
     );
   }
   const xLabel = config.xLabel;
-  const yLabel = config.yLabel;
+  const yLabel = config.yLabel || (rateUnit && `Change per ${rateUnit}`);
   const margin = {
     top: 4,
     right: 16,
@@ -774,14 +539,14 @@ const ChartRendererInner: React.FC<{
   };
   const xIsYearMonth = config.xColumn?.endsWith(':yearmonth') ?? false;
   const xTickFormatter = xIsYearMonth
-    ? (v: string) => { const d = new Date(v); return isNaN(d.getTime()) ? v : MONTH_YEAR_FORMAT.format(d); }
+    ? (v: string) => { const d = parseISO(v); return isNaN(d.getTime()) ? v : MONTH_YEAR_FORMAT.format(d); }
     : undefined;
   const xAxisLabel = xLabel ? { value: xLabel, position: 'insideBottom' as const, offset: -8, fontSize: 11, fill: 'var(--color-text-muted)' } : undefined;
   const yAxisLabel = yLabel ? { value: yLabel, angle: -90, position: 'insideLeft' as const, offset: 8, fontSize: 11, fill: 'var(--color-text-muted)' } : undefined;
   const hasValueFormat = !!(config.valueFormat || config.yModifier);
-  const yTickFormatter = hasValueFormat ? (v: number) => formatValue(v, config) : undefined;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const tooltipFormatter = hasValueFormat ? (v: any) => [formatValue(Number(v), config), undefined] : undefined;
+  const yTickFormatter = hasValueFormat ? (v: number) => formatValue(v, config)
+    : isRate ? (v: number) => RATE_FORMAT.format(v) : undefined;
+  const tooltipFormatter = yTickFormatter ? (v: unknown) => [yTickFormatter(Number(v)), undefined] : undefined;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const tooltipLabelFormatter = xTickFormatter ? (label: any) => xTickFormatter(String(label)) : undefined;
   const tooltipStyle: React.CSSProperties = {
@@ -817,9 +582,9 @@ const ChartRendererInner: React.FC<{
         <ScatterChart margin={margin}>
           <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
           <XAxis dataKey="x" name={config.xColumn} tick={{ fontSize: 11, fill: 'var(--color-text)' }} stroke="var(--color-border)" label={xAxisLabel} tickFormatter={xTickFormatter} />
-          <YAxis dataKey="values[0]" name={config.yColumn} tick={{ fontSize: 11, fill: 'var(--color-text)' }} stroke="var(--color-border)" allowDecimals={false} label={yAxisLabel} tickFormatter={yTickFormatter} />
+          <YAxis dataKey="values[0]" name={config.yColumn} tick={{ fontSize: 11, fill: 'var(--color-text)' }} stroke="var(--color-border)" allowDecimals={isRate} label={yAxisLabel} tickFormatter={yTickFormatter} />
           <Tooltip cursor={{ strokeDasharray: '3 3' }} formatter={tooltipFormatter} labelFormatter={tooltipLabelFormatter} contentStyle={tooltipStyle} />
-          <Scatter isAnimationActive={false} data={data} fill={CHART_COLORS[0]} />
+          <Scatter isAnimationActive={false} data={isRate ? data.filter(point => point.values[0] !== null) : data} fill={CHART_COLORS[0]} />
         </ScatterChart>
       </ResponsiveContainer>
     );
@@ -831,7 +596,7 @@ const ChartRendererInner: React.FC<{
         <BarChart data={data} margin={margin} barGap={config.groupBy && !config.stacked ? 0 : undefined}>
           <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
           <XAxis dataKey="x" tick={{ fontSize: 11, fill: 'var(--color-text)' }} stroke="var(--color-border)" label={xAxisLabel} tickFormatter={xTickFormatter} />
-          <YAxis tick={{ fontSize: 11, fill: 'var(--color-text)' }} stroke="var(--color-border)" allowDecimals={false} label={yAxisLabel} tickFormatter={yTickFormatter} />
+          <YAxis tick={{ fontSize: 11, fill: 'var(--color-text)' }} stroke="var(--color-border)" allowDecimals={isRate} label={yAxisLabel} tickFormatter={yTickFormatter} />
           <Tooltip formatter={tooltipFormatter} labelFormatter={tooltipLabelFormatter} contentStyle={tooltipStyle} cursor={false} />
           {seriesKeys.length > 1 && <Legend />}
           {seriesKeys.map((k, i) => (
@@ -848,11 +613,11 @@ const ChartRendererInner: React.FC<{
         <LineChart data={data} margin={margin}>
           <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
           <XAxis dataKey="x" tick={{ fontSize: 11, fill: 'var(--color-text)' }} stroke="var(--color-border)" label={xAxisLabel} tickFormatter={xTickFormatter} />
-          <YAxis tick={{ fontSize: 11, fill: 'var(--color-text)' }} stroke="var(--color-border)" allowDecimals={false} label={yAxisLabel} tickFormatter={yTickFormatter} />
+          <YAxis tick={{ fontSize: 11, fill: 'var(--color-text)' }} stroke="var(--color-border)" allowDecimals={isRate} label={yAxisLabel} tickFormatter={yTickFormatter} />
           <Tooltip formatter={tooltipFormatter} labelFormatter={tooltipLabelFormatter} contentStyle={tooltipStyle} />
           {seriesKeys.length > 1 && <Legend />}
           {seriesKeys.map((k, i) => (
-            <Line key={k} isAnimationActive={false} type="monotone" dataKey={`values[${i}]`} name={k} stroke={CHART_COLORS[i % CHART_COLORS.length]} dot={false} strokeWidth={2} />
+            <Line key={k} isAnimationActive={false} type="monotone" dataKey={`values[${i}]`} name={k} stroke={CHART_COLORS[i % CHART_COLORS.length]} dot={isRate} strokeWidth={2} />
           ))}
         </LineChart>
       </ResponsiveContainer>
@@ -866,7 +631,7 @@ const ChartRendererInner: React.FC<{
       <AreaChart data={data} margin={margin}>
         <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
         <XAxis dataKey="x" tick={{ fontSize: 11, fill: 'var(--color-text)' }} stroke="var(--color-border)" label={xAxisLabel} tickFormatter={xTickFormatter} />
-        <YAxis tick={{ fontSize: 11, fill: 'var(--color-text)' }} stroke="var(--color-border)" allowDecimals={false} label={yAxisLabel} tickFormatter={yTickFormatter} />
+        <YAxis tick={{ fontSize: 11, fill: 'var(--color-text)' }} stroke="var(--color-border)" allowDecimals={isRate} label={yAxisLabel} tickFormatter={yTickFormatter} />
         <Tooltip formatter={tooltipFormatter} labelFormatter={tooltipLabelFormatter} contentStyle={tooltipStyle} />
         {seriesKeys.length > 1 && <Legend />}
         {seriesKeys.map((k, i) => (
@@ -878,6 +643,7 @@ const ChartRendererInner: React.FC<{
             stroke={CHART_COLORS[i % CHART_COLORS.length]}
             fill={CHART_COLORS[i % CHART_COLORS.length] + '33'}
             strokeWidth={2}
+            dot={isRate}
             stackId={areaStacked ? 'stack' : undefined}
           />
         ))}
@@ -886,7 +652,7 @@ const ChartRendererInner: React.FC<{
   );
 };
 
-// ── Config modal ─────────────────────────────────────────────────────────────
+// ── Chart mounting and memoization ──────────────────────────────────────────
 
 const LazyMount: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const ref = useRef<HTMLDivElement | null>(null);
@@ -908,433 +674,23 @@ const ChartRenderer = React.memo(ChartRendererInner, (prev, next) =>
   prev.config === next.config
   && prev.data === next.data
   && prev.seriesKeys === next.seriesKeys
+  && prev.rateUnit === next.rateUnit
   && prev.rows === next.rows
   && prev.revision === next.revision
   && prev.report === next.report
   && prev.getColumnPaths === next.getColumnPaths
   && prev.resolveColumnPath === next.resolveColumnPath);
 
-const FORMAT_HINT_ROWS: { tpl: string; desc: string }[] = [
-  { tpl: '{value}',        desc: 'Raw number' },
-  { tpl: '{value:.2f}',    desc: '2 decimal places  →  3.14' },
-  { tpl: '{value:,.2f}',   desc: 'Thousands + 2 decimals  →  1,234.56' },
-  { tpl: '{value:,}',      desc: 'Thousands separator  →  1,235' },
-  { tpl: '{value:.2%}',    desc: 'Percentage  →  12.35%' },
-  { tpl: '{value:.2s}',    desc: 'SI prefix  →  1.23k / 4.56M' },
-  { tpl: '{value} km',     desc: 'Append a unit' },
-  { tpl: '${value:,.2f}',  desc: 'Currency  →  $1,234.56' },
-];
-
-const FormatHint: React.FC = () => {
-  const [open, setOpen] = React.useState(false);
-  return (
-    <div style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>
-      <button
-        type="button"
-        onClick={() => setOpen(o => !o)}
-        style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: 'var(--color-text-muted)', fontSize: 11, textDecoration: 'underline dotted' }}
-      >
-        {open ? 'Hide examples' : 'Show format examples'}
-      </button>
-      {open && (
-        <table style={{ marginTop: 6, borderCollapse: 'collapse', width: '100%' }}>
-          <tbody>
-            {FORMAT_HINT_ROWS.map(r => (
-              <tr key={r.tpl}>
-                <td style={{ fontFamily: 'monospace', paddingRight: 12, paddingBottom: 2, whiteSpace: 'nowrap' }}>{r.tpl}</td>
-                <td style={{ paddingBottom: 2, color: 'var(--color-text-muted)' }}>{r.desc}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-    </div>
-  );
-};
-
-const CHART_TYPE_OPTIONS = [
-  { value: 'bar', label: 'Bar' },
-  { value: 'line', label: 'Line' },
-  { value: 'area', label: 'Area' },
-  { value: 'pie', label: 'Pie' },
-  { value: 'scatter', label: 'Scatter' },
-  { value: 'table', label: 'Table' },
-];
-
-const AGGREGATE_OPTIONS = [
-  { value: 'count', label: 'Count' },
-  { value: 'sum', label: 'Sum' },
-  { value: 'avg', label: 'Average' },
-  { value: 'min', label: 'Min' },
-  { value: 'max', label: 'Max' },
-  { value: 'none', label: 'None (raw)' },
-];
-
-const DIM_SORT_OPTIONS = [
-  { value: 'none', label: 'None' },
-  { value: 'asc', label: '↓ Ascending' },
-  { value: 'desc', label: '↑ Descending' },
-];
-
-const DimConfigGrid: React.FC<{
-  dims: string[];
-  sorts: ('asc' | 'desc' | 'none')[];
-  colPaths: { path: string; label: string; type?: string }[];
-  onChange: (dims: string[], sorts: ('asc' | 'desc' | 'none')[]) => void;
-}> = ({ dims, sorts, colPaths, onChange }) => (
-  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-    {dims.map((dim, index) => (
-      <div key={index} style={{ display: 'flex', alignItems: 'flex-start', gap: 6 }}>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <ColumnExpressionSelect
-            columns={colPaths}
-            value={dim}
-            label={'Dimension ' + (index + 1)}
-            onChange={expression => onChange(dims.map((value, position) => position === index ? expression : value), sorts)}
-          />
-        </div>
-        <div style={{ width: 115, flexShrink: 0 }}>
-          <Select
-            styles={dialogSelectStyles}
-            aria-label={'Sort dimension ' + (index + 1)}
-            isSearchable={false}
-            value={DIM_SORT_OPTIONS.find(option => option.value === (sorts[index] ?? 'none'))}
-            options={DIM_SORT_OPTIONS}
-            onChange={option => onChange(dims, dims.map((_, position) => position === index ? (option?.value ?? 'none') as 'asc' | 'desc' | 'none' : sorts[position] ?? 'none'))}
-            menuPortalTarget={document.body}
-            menuPlacement="auto"
-          />
-        </div>
-        <button
-          type="button"
-          className="btn-secondary btn-sm"
-          style={{ minHeight: 34 }}
-          aria-label={'Remove dimension ' + (index + 1)}
-          onClick={() => onChange(dims.filter((_, position) => position !== index), dims.flatMap((_, position) => position === index ? [] : [sorts[position] ?? 'none']))}
-        >×</button>
-      </div>
-    ))}
-    <button
-      type="button"
-      className="btn-secondary btn-sm"
-      style={{ alignSelf: 'flex-start' }}
-      onClick={() => onChange([...dims, ''], [...dims.map((_, index) => sorts[index] ?? 'none'), 'none'])}
-      disabled={colPaths.length === 0}
-    >+ Add</button>
-  </div>
-);
-
-const TOTAL_POSITION_OPTIONS = [
-  { value: 'start', label: 'At start' },
-  { value: 'end', label: 'At end' },
-];
-
-const ChartConfigModal: React.FC<{
-  config: ChartConfig;
-  isNew: boolean;
-  tableIds: string[];
-  getColumnPaths: (tableId: string) => { path: string; label: string; type?: string }[];
-  onSave: (config: ChartConfig) => void;
-  onClose: () => void;
-}> = ({ config, isNew, tableIds, getColumnPaths, onSave, onClose }) => {
-  const [draft, setDraft] = useState<ChartConfig>(() => ({
-    ...config,
-    filters: config.filters?.some(filter => filter.column)
-      ? config.filters
-      : config.filterColumn ? [{ column: config.filterColumn }] : config.filters,
-    filterColumn: undefined,
-  }));
-  const allPaths = getColumnPaths(draft.table);
-  // Only leaf paths (no further ref children) or non-ref columns are valid Y columns
-  const numericPathSet = new Set(
-    allPaths
-      .filter(p => !p.type || (p.type !== 'reference' && p.type !== 'image' && p.type !== 'bool'))
-      .map(p => p.path)
-  );
-  const isTableType = draft.type === 'table';
-  const hasGroupBy = !isTableType && (draft.type === 'bar' || draft.type === 'line' || draft.type === 'area' || (draft.type as string) === 'area-stacked');
-  const needsYCol = draft.aggregate !== 'count' && draft.aggregate !== 'none';
-  const canSave = isTableType
-    ? !!draft.tableRows?.length && draft.tableRows.every(Boolean) && (draft.tableColumns ?? []).every(Boolean) && (!needsYCol || !!draft.yColumn)
-    : !!draft.xColumn && (!needsYCol || !!draft.yColumn);
-
-  const valuePaths = allPaths.filter(path => numericPathSet.has(path.path));
-
-  const set = <K extends keyof ChartConfig>(key: K, val: ChartConfig[K]) =>
-    setDraft(d => ({ ...d, [key]: val }));
-
-  const modSectionStyle: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 10px', background: 'var(--color-surface-raised, rgba(0,0,0,0.04))', borderRadius: 6, border: '1px solid var(--color-border)' };
-  const modLabelStyle: React.CSSProperties = { fontSize: 11, fontWeight: 700, color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 2 };
-
-  return (
-    <div
-      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 3000 }}
-      onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}
-    >
-      <div style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 12, width: 'min(480px, 94vw)', maxHeight: '90vh', display: 'flex', flexDirection: 'column', boxShadow: '0 12px 40px rgba(0,0,0,0.22)', color: 'var(--color-text)', overflow: 'hidden' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 20px', borderBottom: '1px solid var(--color-border)' }}>
-          <span style={{ fontWeight: 600, fontSize: 15 }}>{isNew ? 'Add Chart' : 'Edit Chart'}</span>
-          <button onClick={onClose} className="app-dialog-close" aria-label="Close">×</button>
-        </div>
-        <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 12, overflowY: 'auto' }}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <label className="app-dialog-label">Title</label>
-            <input
-              className="app-dialog-input"
-              style={{ marginBottom: 0 }}
-              value={draft.title}
-              onChange={e => set('title', e.target.value)}
-              placeholder="Chart title"
-            />
-          </div>
-          <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end' }}>
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <label className="app-dialog-label">Type</label>
-              <Select
-                styles={dialogSelectStyles}
-                isSearchable={false}
-                value={CHART_TYPE_OPTIONS.find(o => o.value === draft.type) ?? null}
-                options={CHART_TYPE_OPTIONS}
-                onChange={opt => set('type', (opt?.value ?? 'bar') as ChartType)}
-                menuPortalTarget={document.body}
-                menuPlacement="auto"
-              />
-            </div>
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <label className="app-dialog-label">Table</label>
-              <Select
-                styles={dialogSelectStyles}
-                isSearchable={false}
-                value={draft.table ? { value: draft.table, label: draft.table } : null}
-                options={tableIds.map(id => ({ value: id, label: id }))}
-                onChange={opt => setDraft(d => ({ ...d, table: opt?.value ?? '', xColumn: '', yColumn: '', groupBy: undefined, tableRows: [], tableColumns: [], tableRowDimSort: [], tableColDimSort: [], filters: [], filterColumn: undefined }))}
-                menuPortalTarget={document.body}
-                menuPlacement="auto"
-              />
-            </div>
-            {(draft.type === 'bar' || draft.type === 'area' || (draft.type as string) === 'area-stacked') && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, paddingBottom: 8, flexShrink: 0 }}>
-                <input
-                  type="checkbox"
-                  id="chart-stacked-cb"
-                  checked={!!draft.stacked || (draft.type as string) === 'area-stacked'}
-                  onChange={e => {
-                    if ((draft.type as string) === 'area-stacked') {
-                      setDraft(d => ({ ...d, type: 'area', stacked: e.target.checked || undefined }));
-                    } else {
-                      set('stacked', e.target.checked || undefined);
-                    }
-                  }}
-                />
-                <label htmlFor="chart-stacked-cb" className="app-dialog-label">Stacked</label>
-              </div>
-            )}
-          </div>
-          {isTableType ? (
-            <>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <label className="app-dialog-label">Rows</label>
-                  <DimConfigGrid
-                    dims={draft.tableRows ?? []}
-                    sorts={(draft.tableRowDimSort ?? []) as ('asc' | 'desc' | 'none')[]}
-                    colPaths={allPaths}
-                    onChange={(dims, sorts) => setDraft(d => ({ ...d, tableRows: dims, tableRowDimSort: sorts }))}
-                  />
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <label className="app-dialog-label">
-                    Columns <span style={{ fontWeight: 400, color: 'var(--color-text-muted)' }}>(optional)</span>
-                  </label>
-                  <DimConfigGrid
-                    dims={draft.tableColumns ?? []}
-                    sorts={(draft.tableColDimSort ?? []) as ('asc' | 'desc' | 'none')[]}
-                    colPaths={allPaths}
-                    onChange={(dims, sorts) => setDraft(d => ({ ...d, tableColumns: dims, tableColDimSort: sorts }))}
-                  />
-                </div>
-              </div>
-              <div style={{ display: 'flex', gap: 12 }}>
-                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <label className="app-dialog-label">Aggregate</label>
-                  <Select
-                    styles={dialogSelectStyles}
-                    isSearchable={false}
-                    value={AGGREGATE_OPTIONS.find(o => o.value === draft.aggregate) ?? null}
-                    options={AGGREGATE_OPTIONS}
-                    onChange={opt => set('aggregate', (opt?.value ?? 'sum') as AggregateFunc)}
-                    menuPortalTarget={document.body}
-                    menuPlacement="auto"
-                  />
-                </div>
-                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <label className="app-dialog-label">Total &amp; subtotal position</label>
-                  <Select
-                    styles={dialogSelectStyles}
-                    isSearchable={false}
-                    value={TOTAL_POSITION_OPTIONS.find(o => o.value === (draft.tableTotalPosition ?? 'end')) ?? null}
-                    options={TOTAL_POSITION_OPTIONS}
-                    onChange={opt => set('tableTotalPosition', (opt?.value ?? 'end') as 'start' | 'end')}
-                    menuPortalTarget={document.body}
-                    menuPlacement="auto"
-                  />
-                </div>
-              </div>
-              <div style={{ display: 'flex', gap: 12 }}>
-                {needsYCol && (
-                  <div style={{ flex: 2, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                    <label className="app-dialog-label">Value column</label>
-                    <ColumnExpressionSelect
-                      columns={valuePaths}
-                      value={draft.yColumn}
-                      label="Value column"
-                      allowTransformations={false}
-                      onChange={expression => set('yColumn', expression)}
-                    />
-                  </div>
-                )}
-              </div>
-              {needsYCol && draft.yColumn && (
-                <div style={modSectionStyle}>
-                  <div style={modLabelStyle}>Value display format <span style={{ fontWeight: 400, textTransform: 'none', letterSpacing: 0 }}>(optional)</span></div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    <input type="text" className="app-dialog-input" style={{ marginBottom: 0, fontFamily: 'monospace', fontSize: 12 }} value={draft.valueFormat ?? ''} onChange={e => set('valueFormat', e.target.value || undefined)} placeholder="e.g. {value:,.2f} or ${value:,.0f}" />
-                    <FormatHint />
-                  </div>
-                </div>
-              )}
-            </>
-          ) : (
-            <>
-              <div style={{ display: 'flex', gap: 12 }}>
-                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <label className="app-dialog-label">X column</label>
-                  <ColumnExpressionSelect
-                    columns={allPaths}
-                    value={draft.xColumn}
-                    label="X column"
-                    onChange={expression => set('xColumn', expression)}
-                  />
-                </div>
-                {draft.type !== 'pie' && (
-                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                    <label className="app-dialog-label">X axis label <span style={{ fontWeight: 400, color: 'var(--color-text-muted)' }}>(optional)</span></label>
-                    <input className="app-dialog-input" style={{ marginBottom: 0 }} value={draft.xLabel ?? ''} onChange={e => set('xLabel', e.target.value || undefined)} placeholder="X axis label" />
-                  </div>
-                )}
-              </div>
-              <div style={{ display: 'flex', gap: 12 }}>
-                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <label className="app-dialog-label">Aggregate</label>
-                  <Select
-                    styles={dialogSelectStyles}
-                    isSearchable={false}
-                    value={AGGREGATE_OPTIONS.find(o => o.value === draft.aggregate) ?? null}
-                    options={AGGREGATE_OPTIONS}
-                    onChange={opt => set('aggregate', (opt?.value ?? 'count') as AggregateFunc)}
-                    menuPortalTarget={document.body}
-                    menuPlacement="auto"
-                  />
-                </div>
-                {needsYCol && (
-                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                    <label className="app-dialog-label">Y column</label>
-                    <ColumnExpressionSelect
-                      columns={valuePaths}
-                      value={draft.yColumn}
-                      label="Y column"
-                      allowTransformations={false}
-                      onChange={expression => set('yColumn', expression)}
-                    />
-                  </div>
-                )}
-                {needsYCol && draft.type !== 'pie' && (
-                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                    <label className="app-dialog-label">Y axis label <span style={{ fontWeight: 400, color: 'var(--color-text-muted)' }}>(optional)</span></label>
-                    <input className="app-dialog-input" style={{ marginBottom: 0 }} value={draft.yLabel ?? ''} onChange={e => set('yLabel', e.target.value || undefined)} placeholder="Y axis label" />
-                  </div>
-                )}
-              </div>
-              {hasGroupBy && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <label className="app-dialog-label">
-                    Group by <span style={{ fontWeight: 400, color: 'var(--color-text-muted)' }}>(optional)</span>
-                  </label>
-                  <ColumnExpressionSelect
-                    columns={allPaths}
-                    value={draft.groupBy ?? ''}
-                    label="Group by"
-                    placeholder="None"
-                    onChange={expression => set('groupBy', expression || undefined)}
-                  />
-                </div>
-              )}
-              {needsYCol && draft.yColumn && (
-                <div style={modSectionStyle}>
-                  <div style={modLabelStyle}>Value display format <span style={{ fontWeight: 400, textTransform: 'none', letterSpacing: 0 }}>(optional)</span></div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    <input type="text" className="app-dialog-input" style={{ marginBottom: 0, fontFamily: 'monospace', fontSize: 12 }} value={draft.valueFormat ?? ''} onChange={e => set('valueFormat', e.target.value || undefined)} placeholder="e.g. {value:,.2f} or ${value:,.0f}" />
-                    <FormatHint />
-                  </div>
-                </div>
-              )}
-
-            </>
-          )}
-          {/* ── Filters ── */}
-          <div style={modSectionStyle}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <div style={modLabelStyle}>Filters <span style={{ fontWeight: 400, textTransform: 'none', letterSpacing: 0 }}>(optional)</span></div>
-              <button
-                className="btn-secondary"
-                style={{ fontSize: 11, padding: '2px 8px' }}
-                onClick={() => setDraft(d => ({ ...d, filters: [...(d.filters ?? []), { column: '' }] }))}
-              >+ Add filter</button>
-            </div>
-            {(draft.filters ?? []).map((f, i) => (
-              <div key={i} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                <div style={{ flex: 1 }}>
-                  <ColumnExpressionSelect
-                    columns={allPaths}
-                    value={f.column}
-                    label={'Filter column ' + (i + 1)}
-                    onChange={expression => setDraft(d => {
-                      const filters = [...(d.filters ?? [])];
-                      filters[i] = { column: expression };
-                      return { ...d, filters };
-                    })}
-                  />
-                </div>
-                <button
-                  onClick={() => setDraft(d => ({ ...d, filters: (d.filters ?? []).filter((_, j) => j !== i) }))}
-                  style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-muted)', fontSize: 18, lineHeight: 1, padding: '0 4px', flexShrink: 0 }}
-                >×</button>
-              </div>
-            ))}
-          </div>
-        </div>
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, padding: '12px 20px', borderTop: '1px solid var(--color-border)' }}>
-          <button className="btn-secondary" onClick={onClose}>Cancel</button>
-          <button className="btn-primary" onClick={() => onSave(draft)} disabled={!canSave}>
-            {isNew ? 'Add Chart' : 'Save'}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-};
-
 // ── Main page ─────────────────────────────────────────────────────────────────
 
 export function ReportChart({ config, state }: { config: ChartConfig; state: UseAppStateReturn }) {
   const rows = state.getRows(config.table);
-  const { data, seriesKeys } = useMemo(() => config.type === 'table'
-    ? { data: [], seriesKeys: [] }
-    : aggregateData(rows, config.xColumn, config.yColumn, config.aggregate, config.groupBy,
-      state.resolveColumnPath, config.table, rows),
-  [rows, config, state.resolveColumnPath, state.revision]);
+  const { data, seriesKeys, rateUnit } = useMemo(
+    () => buildPlotData(config, rows, state.resolveColumnPath, { getColumnPaths: state.getColumnPaths }),
+    [rows, config, state.resolveColumnPath, state.getColumnPaths, state.revision],
+  );
 
-  return <ChartRenderer config={config} data={data} seriesKeys={seriesKeys} revision={state.revision}
+  return <ChartRenderer config={config} data={data} seriesKeys={seriesKeys} rateUnit={rateUnit} revision={state.revision}
     rows={rows} resolveColumnPath={state.resolveColumnPath} getColumnPaths={state.getColumnPaths} report />;
 }
 
@@ -1458,37 +814,13 @@ export const ChartSheetPage: React.FC<{ state: UseAppStateReturn }> = ({ state }
     });
   }, [scheduleSave]);
 
-  const getColumnPathsForTable = useCallback((tableId: string) =>
-    state.getColumnPaths(tableId).map(p => {
-      // Attach type for the leaf column so date features can be offered
-      const leafCol = p.path.split('.').reduce<string | null>((tableName, col) => {
-        if (!tableName) return null;
-        const schema = state.getSchema(tableName);
-        const colDef = schema?.columns.find(c => c.name === col);
-        return colDef?.type === 'reference' ? (colDef.refTable ?? null) : null;
-      }, tableId);
-      // Determine leaf column type
-      const parts = p.path.split('.');
-      let t = tableId;
-      let leafType: string | undefined;
-      for (let i = 0; i < parts.length; i++) {
-        const s = state.getSchema(t);
-        const cd = s?.columns.find(c => c.name === parts[i]);
-        if (!cd) break;
-        if (i === parts.length - 1) { leafType = cd.type; break; }
-        if (cd.type === 'reference' && cd.refTable) t = cd.refTable; else break;
-      }
-      void leafCol;
-      return { path: p.path, label: p.label, type: leafType };
-    }),
-  [state]);  
-
   const rowData = useSheetRows(state, charts.map(chart => chart.table));
   const chartData = useMemo(() => {
     const result = new Map<string, {
       filteredRows: Row[];
       data: ChartDatum[];
       seriesKeys: string[];
+      rateUnit?: string;
       distinct: Record<string, string[]>;
     }>();
     for (const chart of charts) {
@@ -1501,9 +833,9 @@ export const ChartSheetPage: React.FC<{ state: UseAppStateReturn }> = ({ state }
         .filter(f => f.column)
         .map(f => ({ column: f.column, values: chartFilterVals[f.column] ?? [] }));
       const filteredRows = applyChartFilter(rows, activeFilters, state.resolveColumnPath, chart.table);
-      const { data, seriesKeys } = chart.type === 'table'
-        ? { data: [], seriesKeys: [] }
-        : aggregateData(filteredRows, chart.xColumn, chart.yColumn, chart.aggregate, chart.groupBy, state.resolveColumnPath, chart.table, rows);
+      const { data, seriesKeys, rateUnit } = buildPlotData(chart, filteredRows, state.resolveColumnPath, {
+        allRows: rows, getColumnPaths: state.getColumnPaths,
+      });
       const distinct: Record<string, string[]> = {};
       for (const filter of effectiveFilters) {
         if (!filter.column || distinct[filter.column]) continue;
@@ -1511,11 +843,11 @@ export const ChartSheetPage: React.FC<{ state: UseAppStateReturn }> = ({ state }
           rows.map(row => applyColumnExpression(state.resolveColumnPath(chart.table, row, stripFeature(filter.column)), filter.column).trim()).filter(v => !!v)
         )].sort((a, b) => dimSortKey(a, filter.column).localeCompare(dimSortKey(b, filter.column)));
       }
-      result.set(chart.id, { filteredRows, data, seriesKeys, distinct });
+      result.set(chart.id, { filteredRows, data, seriesKeys, rateUnit, distinct });
     }
     return result;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [charts, filterValues, state.revision, state.resolveColumnPath]);
+  }, [charts, filterValues, state.revision, state.resolveColumnPath, state.getColumnPaths]);
 
   if (rowData.loading) {
     return (
@@ -1547,7 +879,7 @@ export const ChartSheetPage: React.FC<{ state: UseAppStateReturn }> = ({ state }
           config={editingChart}
           isNew={isNewChart}
           tableIds={state.tableIds}
-          getColumnPaths={getColumnPathsForTable}
+          getColumnPaths={state.getColumnPaths}
           onSave={handleSaveChart}
           onClose={() => setEditingChart(null)}
         />
@@ -1576,7 +908,7 @@ export const ChartSheetPage: React.FC<{ state: UseAppStateReturn }> = ({ state }
             isResizable={canEdit && editLayout}
           >
             {charts.map(chart => {
-              const { filteredRows, data, seriesKeys, distinct } = chartData.get(chart.id)!;
+              const { filteredRows, data, seriesKeys, rateUnit, distinct } = chartData.get(chart.id)!;
               const effectiveFilters = chart.filters?.filter(f => f.column).length
                 ? chart.filters!
                 : (chart.filterColumn ? [{ column: chart.filterColumn }] : []);
@@ -1625,7 +957,7 @@ export const ChartSheetPage: React.FC<{ state: UseAppStateReturn }> = ({ state }
                       )}
                     </div>
                     {effectiveFilters.filter(f => f.column).length > 0 && (() => {
-                      const colPaths = getColumnPathsForTable(chart.table);
+                      const colPaths = state.getColumnPaths(chart.table);
                       const chartFilterVals2 = filterValues[chart.id] ?? {};
                       return (
                         <div
@@ -1665,10 +997,11 @@ export const ChartSheetPage: React.FC<{ state: UseAppStateReturn }> = ({ state }
                       config={chart}
                       data={data}
                       seriesKeys={seriesKeys}
+                      rateUnit={rateUnit}
                       rows={filteredRows}
                       revision={state.revision}
                       resolveColumnPath={state.resolveColumnPath}
-                      getColumnPaths={getColumnPathsForTable}
+                      getColumnPaths={state.getColumnPaths}
                       onSortChange={sort => {
                         setCharts(prev => {
                           const next = prev.map(c => c.id === chart.id ? { ...c, tableSort: sort } : c);

@@ -5,6 +5,7 @@ import { INTERNAL_ROW_ID } from './types';
 import * as api from './api';
 import { log } from './DebugLogger';
 import { applyChartValueFormat } from './chartFormat';
+import type { ColumnPath } from './columnExpressions';
 
 type RememberedAccount = Pick<SessionUser, 'id' | 'email'>;
 const REMEMBERED_ACCOUNT_KEY = 'sheetable-remembered-account';
@@ -105,7 +106,7 @@ export interface UseAppStateReturn {
   resolveColumnPath: (tableName: string, row: Row, path: string) => string;
   resolveColumnPathLabel: (tableName: string, path: string) => string;
   resolveColumnPathLeafLabel: (tableName: string, path: string) => string;
-  getColumnPaths: (tableName: string) => { path: string; label: string }[];
+  getColumnPaths: (tableName: string) => ColumnPath[];
 
   // Revision counter
   revision: number;
@@ -603,9 +604,9 @@ export function useAppState(): UseAppStateReturn {
     return walk(tableName, path, 0);
   }, []);
 
-  const getColumnPaths = useCallback((tableName: string): { path: string; label: string }[] => {
+  const getColumnPaths = useCallback((tableName: string): ColumnPath[] => {
     const MAX_DEPTH = 3;
-    const result: { path: string; label: string }[] = [];
+    const result: ColumnPath[] = [];
     const seen = new Set<string>(); // prevent cycles
 
     const walk = (table: string, prefix: string, labelPrefix: string, depth: number) => {
@@ -620,7 +621,7 @@ export function useAppState(): UseAppStateReturn {
         if (col.type === 'reference' && col.refTable) {
           walk(col.refTable, path, label, depth + 1);
         } else {
-          result.push({ path, label });
+          result.push({ path, label, type: col.type });
         }
       }
       seen.delete(table);

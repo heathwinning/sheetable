@@ -1,4 +1,5 @@
 import type { DateFeature } from './types';
+import { parseISO } from 'date-fns/parseISO';
 
 export interface ColumnPath {
   path: string;
@@ -52,7 +53,7 @@ const WEEKDAY_NAME_FORMAT = new Intl.DateTimeFormat(undefined, { weekday: 'long'
 
 export function applyDateFeature(raw: string, feature: DateFeature): string {
   if (!raw.trim()) return '';
-  const date = new Date(raw);
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? parseISO(raw) : new Date(raw);
   if (isNaN(date.getTime())) return raw;
   switch (feature) {
     case 'year': return String(date.getFullYear());
