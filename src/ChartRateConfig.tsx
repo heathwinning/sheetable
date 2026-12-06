@@ -5,33 +5,27 @@ import type { AggregateFunc, ChartConfig, ChartRateSpan, ChartRateTimeUnit } fro
 interface ChartRateConfigProps {
   aggregate: AggregateFunc;
   aggregateOptions: { value: AggregateFunc; label: string }[];
-  rateXStep?: ChartRateSpan;
   rateSmoothing?: ChartRateSpan;
   rateSource?: ChartConfig['rateSource'];
   rateXAxisKind: RateXAxisKind | undefined;
-  onApply: (aggregate: AggregateFunc, step: ChartRateSpan, smoothing?: ChartRateSpan, source?: ChartConfig['rateSource']) => void;
+  onApply: (aggregate: AggregateFunc, smoothing?: ChartRateSpan, source?: ChartConfig['rateSource']) => void;
   onClose: () => void;
   onChooseXColumn: () => void;
 }
 
 export function ChartRateConfig({
-  aggregate, aggregateOptions, rateXStep, rateSmoothing, rateSource, rateXAxisKind, onApply, onClose, onChooseXColumn,
+  aggregate, aggregateOptions, rateSmoothing, rateSource, rateXAxisKind, onApply, onClose, onChooseXColumn,
 }: ChartRateConfigProps) {
   const id = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [rateAggregate, setRateAggregate] = useState(aggregate);
   const [source, setSource] = useState(rateSource);
-  const [amount, setAmount] = useState(() => String(rateXStep?.size ?? 1));
-  const [unit, setUnit] = useState<ChartRateTimeUnit>(rateXStep?.unit ?? 'day');
   const [windowInput, setWindowInput] = useState(() => ({ amount: String(rateSmoothing?.size ?? ''), badInput: false }));
   const [windowUnit, setWindowUnit] = useState<ChartRateTimeUnit>(rateSmoothing?.unit ?? 'day');
   const usesTime = rateXAxisKind === 'date';
-  const size = Number(amount);
-  const validSize = Number.isFinite(size) && size > 0;
   const windowSize = Number(windowInput.amount);
   const validWindow = !windowInput.badInput
     && (windowInput.amount === '' || (Number.isFinite(windowSize) && windowSize > 0));
-  const valid = validSize && validWindow;
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -56,10 +50,9 @@ export function ChartRateConfig({
       </p>
       <form onSubmit={event => {
         event.preventDefault();
-        if (rateXAxisKind && valid) {
+        if (rateXAxisKind && validWindow) {
           onApply(
             source === 'cumulative-sum' ? 'sum' : rateAggregate,
-            { size, unit: usesTime ? unit : undefined },
             windowInput.amount === '' ? undefined : { size: windowSize, unit: usesTime ? windowUnit : undefined },
             source,
           );
@@ -89,32 +82,6 @@ export function ChartRateConfig({
                   onInput={event => setRateAggregate(event.currentTarget.value as AggregateFunc)}
                 >
                   {aggregateOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                </select>
-              </div>
-            )}
-            <div className="app-dialog-field">
-              <label className="app-dialog-label" htmlFor={id + '-amount'}>
-                {usesTime ? 'Rate per' : 'Rate per (X units)'}
-              </label>
-              <input
-                id={id + '-amount'}
-                className="app-dialog-input"
-                type="number"
-                inputMode="decimal"
-                min={0}
-                step="any"
-                value={amount}
-                onChange={event => setAmount(event.target.value)}
-                aria-invalid={!validSize}
-                aria-describedby={validSize ? undefined : id + '-amount-error'}
-              />
-              {!validSize && <p className="chart-config-hint" id={id + '-amount-error'}>Enter an amount greater than zero.</p>}
-            </div>
-            {usesTime && (
-              <div className="app-dialog-field">
-                <label className="app-dialog-label" htmlFor={id + '-unit'}>Time unit</label>
-                <select id={id + '-unit'} className="app-dialog-select" value={unit} onInput={event => setUnit(event.currentTarget.value as ChartRateTimeUnit)}>
-                  {RATE_TIME_UNITS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                 </select>
               </div>
             )}
@@ -156,7 +123,7 @@ export function ChartRateConfig({
         <div className="app-dialog-actions">
           <button type="button" className="app-dialog-btn app-dialog-btn-secondary" onClick={onClose}>Cancel</button>
           {rateXAxisKind ? (
-            <button type="submit" className="app-dialog-btn app-dialog-btn-primary" disabled={!valid}>Apply</button>
+            <button type="submit" className="app-dialog-btn app-dialog-btn-primary" disabled={!validWindow}>Apply</button>
           ) : (
             <button type="button" className="app-dialog-btn app-dialog-btn-primary" onClick={onChooseXColumn}>Choose X column</button>
           )}

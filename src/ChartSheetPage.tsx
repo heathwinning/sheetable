@@ -560,9 +560,8 @@ const ChartRendererInner: React.FC<{
     color: 'var(--color-text)',
     fontSize: 12,
   };
-  const showDot = (seriesIndex: number) => {
-    if (isRate) return true;
-    if (transform !== 'cumulative') return false;
+  const hasSingleTransformedPoint = (seriesIndex: number) => {
+    if (transform === 'value') return false;
     const first = data.findIndex(point => point.values[seriesIndex] !== null);
     return first !== -1 && !data.some((point, index) => index > first && point.values[seriesIndex] !== null);
   };
@@ -627,7 +626,17 @@ const ChartRendererInner: React.FC<{
           <Tooltip formatter={tooltipFormatter} labelFormatter={tooltipLabelFormatter} contentStyle={tooltipStyle} />
           {seriesKeys.length > 1 && <Legend />}
           {seriesKeys.map((k, i) => (
-            <Line key={k} isAnimationActive={false} type="monotone" dataKey={`values[${i}]`} name={k} stroke={CHART_COLORS[i % CHART_COLORS.length]} dot={showDot(i)} strokeWidth={2} />
+            <Line
+              key={k}
+              isAnimationActive={false}
+              type="monotone"
+              dataKey={`values[${i}]`}
+              name={k}
+              stroke={CHART_COLORS[i % CHART_COLORS.length]}
+              strokeWidth={2}
+              connectNulls={isRate}
+              dot={hasSingleTransformedPoint(i)}
+            />
           ))}
         </LineChart>
       </ResponsiveContainer>
@@ -653,7 +662,7 @@ const ChartRendererInner: React.FC<{
             stroke={CHART_COLORS[i % CHART_COLORS.length]}
             fill={CHART_COLORS[i % CHART_COLORS.length] + '33'}
             strokeWidth={2}
-            dot={showDot(i)}
+            dot={isRate || hasSingleTransformedPoint(i)}
             stackId={areaStacked ? 'stack' : undefined}
           />
         ))}

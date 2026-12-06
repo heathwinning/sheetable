@@ -185,7 +185,7 @@ export const ChartConfigModal: FC<{
   const rateAggregateLabel = draft.rateSource === 'cumulative-sum' ? 'Cumulative sum'
     : RATE_AGGREGATE_OPTIONS.find(option => option.value === draft.aggregate)?.label;
   const needsYCol = draft.aggregate !== 'count' && (draft.aggregate !== 'none' || isRate);
-  const showValueFormat = needsYCol && !!draft.yColumn;
+  const showValueFormat = isRate || (needsYCol && !!draft.yColumn);
   const xColumnLabel = hasAxes ? 'X column' : 'Slice column';
   const yColumnLabel = hasAxes ? 'Y column' : 'Value column';
   const canSave = (isTableType
@@ -347,6 +347,7 @@ export const ChartConfigModal: FC<{
                   isSearchable={false}
                   value={aggregateOption ?? null}
                   options={hasAxes ? AGGREGATE_GROUPS : AGGREGATE_OPTIONS}
+                  hideSelectedOptions={false}
                   getOptionValue={option => option.transform === 'rate' ? 'rate' : `${option.transform}:${option.aggregate}`}
                   formatOptionLabel={(option, { context }) => option.transform === 'rate' && context === 'menu'
                     ? <>{option.label} <span className="chart-config-hint">· Configure…</span></>
@@ -393,18 +394,11 @@ export const ChartConfigModal: FC<{
             {yTransform === 'cumulative' && (
               <p className="chart-config-hint">Adds each plotted value to its series’ running total in X axis order.</p>
             )}
-            {isRate && (
-              <div className="chart-config-filters-header">
-                {rateXAxisKind && validRateStep && (
-                  <p className="chart-config-hint">
-                    {rateAggregateLabel} per {formatChartRateSpan(rateXAxisKind, draft.rateXStep)}
-                    {draft.rateSmoothing && ` · Smoothed over ${formatChartRateSpan(rateXAxisKind, draft.rateSmoothing)}`}
-                  </p>
-                )}
-                <button type="button" className="btn-secondary btn-sm" onClick={() => setConfiguringRate(true)}>
-                  Edit rate settings
-                </button>
-              </div>
+            {isRate && rateXAxisKind && validRateStep && (
+              <p className="chart-config-hint">
+                {rateAggregateLabel} per {formatChartRateSpan(rateXAxisKind, draft.rateXStep)}
+                {draft.rateSmoothing && ` · Smoothed over ${formatChartRateSpan(rateXAxisKind, draft.rateSmoothing)}`}
+              </p>
             )}
             {hasAxes && (
               <div className="chart-config-field">
@@ -518,15 +512,14 @@ export const ChartConfigModal: FC<{
         <ChartRateConfig
           aggregate={draft.aggregate}
           aggregateOptions={RATE_AGGREGATE_OPTIONS}
-          rateXStep={draft.rateXStep}
           rateSmoothing={draft.rateSmoothing}
           rateSource={isRate ? draft.rateSource
             : yTransform === 'cumulative' && draft.aggregate === 'sum' ? 'cumulative-sum' : undefined}
           rateXAxisKind={rateXAxisKind}
           onClose={closeRateConfig}
           onChooseXColumn={chooseXColumn}
-          onApply={(aggregate, rateXStep, rateSmoothing, rateSource) => {
-            setDraft(d => ({ ...d, aggregate, yTransform: 'rate', rateXStep, rateSmoothing, rateSource, cumulativeY: undefined }));
+          onApply={(aggregate, rateSmoothing, rateSource) => {
+            setDraft(d => ({ ...d, aggregate, yTransform: 'rate', rateSmoothing, rateSource, cumulativeY: undefined }));
             closeRateConfig();
           }}
         />
