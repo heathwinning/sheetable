@@ -23,7 +23,7 @@ export function getChartRangeKind(expression: string, columns: ColumnPath[]): Ch
   const type = columns.find(column => column.path === col)?.type;
   if (type === 'date' || type === 'datetime') {
     if (!feature || feature === 'yearmonth') return 'date';
-    if (['year', 'monthnum', 'week', 'weekofmonth', 'day'].includes(feature)) return 'number';
+    if (['year', 'monthnum', 'week', 'weekofmonth', 'day', 'dayofyear'].includes(feature)) return 'number';
   }
   if (!feature && (type === 'integer' || type === 'decimal' || type === 'calculated')) return 'number';
 }
@@ -44,7 +44,9 @@ export function getChartFilters(chart: ChartConfig, columns: ColumnPath[]): Char
     const kind = type === 'range' ? getChartRangeKind(expression, columns) : undefined;
     const input: FilterInput = kind ? { type: 'range', kind } : { type: type === 'single' ? 'single' : 'multi' };
     const key = filterKey(chart.table, expression, input);
-    filters.set(key, { ...input, key, expression, label: formatColumnExpression(expression, columns) });
+    const fullLabel = formatColumnExpression(expression, columns);
+    const label = fullLabel.split(' → ').at(-1) ?? fullLabel;
+    filters.set(key, { ...input, key, expression, label });
   }
   return [...filters.values()];
 }

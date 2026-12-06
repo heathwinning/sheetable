@@ -1,4 +1,5 @@
 import type { DateFeature } from './types';
+import { getDayOfYear } from 'date-fns/getDayOfYear';
 import { parseISO } from 'date-fns/parseISO';
 
 export interface ColumnPath {
@@ -17,6 +18,7 @@ export const DATE_FEATURES: { value: DateFeature; label: string; description?: s
   { value: 'weekofmonth', label: 'Week of month', description: 'Sunday-start calendar weeks (1–6). Week 1 contains the first day of the month.' },
   { value: 'dayofweek', label: 'Day of week' },
   { value: 'day', label: 'Day of month' },
+  { value: 'dayofyear', label: 'Day of year', description: 'January 1 is day 1. Leap years have 366 days.' },
   { value: 'hour', label: 'Hour' },
 ];
 
@@ -63,8 +65,7 @@ export function applyDateFeature(raw: string, feature: DateFeature): string {
     case 'monthnum': return String(date.getMonth() + 1).padStart(2, '0');
     case 'week': {
       const januaryFirst = new Date(date.getFullYear(), 0, 1);
-      const dayOfYear = (Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) - Date.UTC(date.getFullYear(), 0, 1)) / 86400000 + 1;
-      return String(Math.ceil((dayOfYear + januaryFirst.getDay()) / 7)).padStart(2, '0');
+      return String(Math.ceil((getDayOfYear(date) + januaryFirst.getDay()) / 7)).padStart(2, '0');
     }
     case 'weekofmonth': {
       const firstDay = new Date(date.getFullYear(), date.getMonth(), 1).getDay();
@@ -72,6 +73,7 @@ export function applyDateFeature(raw: string, feature: DateFeature): string {
     }
     case 'dayofweek': return WEEKDAY_NAME_FORMAT.format(date);
     case 'day': return String(date.getDate()).padStart(2, '0');
+    case 'dayofyear': return String(getDayOfYear(date)).padStart(3, '0');
     case 'hour': return String(date.getHours()).padStart(2, '0') + ':00';
   }
 }
