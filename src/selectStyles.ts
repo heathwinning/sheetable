@@ -25,17 +25,17 @@ export const dialogSelectStyles = {
     zIndex: 9999,
   }),
   menuPortal: (base: Base) => ({ ...base, zIndex: 9999 }),
-  option: (base: Base, state: { isSelected: boolean; isFocused: boolean }) => ({
+  option: (base: Base, state: { isSelected: boolean; isFocused: boolean; isDisabled?: boolean }) => ({
     ...base,
     background: state.isSelected
       ? 'var(--primary)'
       : state.isFocused
         ? 'var(--cell-selected)'
         : 'transparent',
-    color: state.isSelected ? 'var(--color-surface)' : 'var(--text)',
+    color: state.isDisabled ? 'var(--text-muted)' : state.isSelected ? 'var(--color-surface)' : 'var(--text)',
     fontSize: 13,
     padding: '6px 10px',
-    cursor: 'pointer',
+    cursor: state.isDisabled ? 'not-allowed' : 'pointer',
   }),
   singleValue: (base: Base) => ({ ...base, color: 'var(--text)' }),
   multiValue: (base: Base) => ({ ...base, background: 'var(--cell-selected, #e0e7ff)' }),

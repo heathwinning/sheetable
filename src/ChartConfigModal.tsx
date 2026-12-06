@@ -60,37 +60,36 @@ type AggregateOption = {
   aggregate: AggregateFunc;
   transform: 'value' | 'cumulative';
   label: string;
-} | {
-  transform: ChartRateMode;
-  label: string;
 };
 
 const AGGREGATE_LABELS = [
-  { aggregate: 'count', label: 'Count', cumulative: 'Cumulative count' },
-  { aggregate: 'sum', label: 'Sum', cumulative: 'Cumulative sum' },
-  { aggregate: 'avg', label: 'Average', cumulative: 'Cumulative sum of averages' },
-  { aggregate: 'min', label: 'Min', cumulative: 'Cumulative sum of minimums' },
-  { aggregate: 'max', label: 'Max', cumulative: 'Cumulative sum of maximums' },
-  { aggregate: 'none', label: 'None (raw)', cumulative: 'Cumulative sum of raw values' },
+  { aggregate: 'count', label: 'Count' },
+  { aggregate: 'sum', label: 'Sum' },
+  { aggregate: 'avg', label: 'Average' },
+  { aggregate: 'min', label: 'Min' },
+  { aggregate: 'max', label: 'Max' },
+  { aggregate: 'none', label: 'None (raw)' },
 ] as const;
 
 const AGGREGATE_OPTIONS: AggregateOption[] = AGGREGATE_LABELS.map(({ aggregate, label }) =>
   ({ aggregate, transform: 'value', label }));
+const CUMULATIVE_OPTIONS: AggregateOption[] = [
+  { aggregate: 'count', transform: 'cumulative', label: 'Cumulative count' },
+  { aggregate: 'sum', transform: 'cumulative', label: 'Cumulative sum' },
+];
 const RATE_OPTION = { transform: 'rate', label: 'Rate of change' } as const;
 const ROLLING_OPTION = { transform: 'rolling', label: 'Rolling average' } as const;
 const AGGREGATE_GROUPS = [
   { label: 'Per-X values', options: AGGREGATE_OPTIONS },
   {
     label: 'Cumulative totals',
-    options: AGGREGATE_LABELS.map<AggregateOption>(({ aggregate, cumulative }) =>
-      ({ aggregate, transform: 'cumulative', label: cumulative })),
+    options: CUMULATIVE_OPTIONS,
   },
   {
     label: 'Rates',
     options: [RATE_OPTION, ROLLING_OPTION],
   },
 ];
-const AXIS_AGGREGATE_OPTIONS = AGGREGATE_GROUPS.flatMap(group => group.options);
 const RATE_AGGREGATE_OPTIONS = AGGREGATE_LABELS.map(({ aggregate, label }) => ({ value: aggregate, label }));
 
 const DIM_SORT_OPTIONS = [
@@ -150,6 +149,12 @@ const TOTAL_POSITION_OPTIONS = [
   { value: 'end', label: 'At end' },
 ];
 
+const FILTER_TYPE_OPTIONS: { value: ChartFilterType; label: string }[] = [
+  { value: 'multi', label: 'Multi-select' },
+  { value: 'single', label: 'Single select' },
+  { value: 'range', label: 'Range' },
+];
+
 export const ChartConfigModal: FC<{
   config: ChartConfig;
   isNew: boolean;
@@ -182,8 +187,10 @@ export const ChartConfigModal: FC<{
   const legacyRolling = isRolling && draft.yTransform === 'rate';
   const rollingWindow = getChartRollingWindow(draft);
   const aggregateOption = isRolling ? ROLLING_OPTION : isRate ? RATE_OPTION
-    : (hasAxes ? AXIS_AGGREGATE_OPTIONS : AGGREGATE_OPTIONS)
-      .find(option => 'aggregate' in option && option.transform === yTransform && option.aggregate === draft.aggregate);
+    : yTransform === 'cumulative'
+      ? CUMULATIVE_OPTIONS.find(option => option.aggregate === draft.aggregate)
+        ?? { aggregate: draft.aggregate, transform: 'cumulative' as const, label: 'Legacy cumulative aggregation' }
+      : AGGREGATE_OPTIONS.find(option => option.aggregate === draft.aggregate);
   const rateXAxisKind = hasAxes ? getRateXAxisKind(draft.xColumn, allPaths, draft.groupBy) : undefined;
   const invalidRate = usesRateAxis && !rateXAxisKind;
   const rateAggregateLabel = draft.rateSource === 'cumulative-sum' ? 'Cumulative sum'
@@ -483,19 +490,23 @@ export const ChartConfigModal: FC<{
                       onChange={column => changeFilter(i, { column })}
                     />
                   </div>
-                  <label className="chart-config-field">
-                    <span className="app-dialog-label">Filter type</span>
-                    <select
-                      className="app-dialog-select"
+                  <div className="chart-config-field">
+                    <label className="app-dialog-label" htmlFor={id + '-filter-type-' + i}>Filter type</label>
+                    <Select
+                      inputId={id + '-filter-type-' + i}
                       aria-label={'Filter type ' + (i + 1)}
-                      value={f.type === 'range' && !getChartRangeKind(f.column, allPaths) ? 'multi' : f.type ?? 'multi'}
-                      onInput={event => changeFilter(i, { type: event.currentTarget.value as ChartFilterType })}
-                    >
-                      <option value="multi">Multi-select</option>
-                      <option value="single">Single select</option>
-                      <option value="range" disabled={!getChartRangeKind(f.column, allPaths)}>Range</option>
-                    </select>
-                  </label>
+                      styles={dialogSelectStyles}
+                      isSearchable={false}
+                      tabSelectsValue={false}
+                      options={FILTER_TYPE_OPTIONS}
+                      isOptionDisabled={option => option.value === 'range' && !getChartRangeKind(f.column, allPaths)}
+                      value={FILTER_TYPE_OPTIONS.find(option => option.value ===
+                        (f.type === 'range' && !getChartRangeKind(f.column, allPaths) ? 'multi' : f.type ?? 'multi'))}
+                      onChange={option => { if (option) changeFilter(i, { type: option.value }); }}
+                      menuPortalTarget={document.body}
+                      menuPlacement="auto"
+                    />
+                  </div>
                 </div>
                 <button
                   type="button"

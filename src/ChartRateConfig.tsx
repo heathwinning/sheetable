@@ -1,6 +1,17 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useState, type KeyboardEvent } from 'react';
+import Select from 'react-select';
+import { dialogSelectStyles } from './selectStyles';
 import { RATE_TIME_UNITS, type RateXAxisKind } from './chartData';
 import type { AggregateFunc, ChartConfig, ChartRateSmoothing, ChartRateTimeUnit } from './types';
+
+const RATE_SOURCE_OPTIONS = [
+  { value: '', label: 'Aggregated values' },
+  { value: 'cumulative-sum', label: 'Cumulative sum' },
+] as const;
+const WEIGHTING_OPTIONS = [
+  { value: '', label: 'Equal' },
+  { value: 'recent', label: 'More weight on recent values' },
+] as const;
 
 export type ChartRateMode = 'rate' | 'rolling';
 type ChartRateSettings =
@@ -24,7 +35,8 @@ export function ChartRateConfig({
   mode, legacyWindow, aggregate, aggregateOptions, rollingWindow, rateSource, rateXAxisKind, onApply, onClose, onChooseXColumn,
 }: ChartRateConfigProps) {
   const id = useId();
-  const dialogRef = useRef<HTMLDialogElement>(null);
+  const [dialog, setDialog] = useState<HTMLDialogElement | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [rateAggregate, setRateAggregate] = useState(aggregate);
   const [source, setSource] = useState(rateSource);
   const [windowInput, setWindowInput] = useState(() => ({ amount: String(rollingWindow?.size ?? ''), badInput: false }));
@@ -37,15 +49,31 @@ export function ChartRateConfig({
   const validWindow = !isRolling || (!windowInput.badInput && Number.isFinite(windowDuration) && windowDuration > 0);
 
   useEffect(() => {
-    const dialog = dialogRef.current;
     if (!dialog) return;
     dialog.showModal();
     return () => dialog.close();
-  }, []);
+  }, [dialog]);
+
+  const selectProps = {
+    styles: dialogSelectStyles,
+    isSearchable: false,
+    tabSelectsValue: false,
+    menuPortalTarget: dialog,
+    menuPosition: 'fixed',
+    menuPlacement: 'auto',
+    onMenuOpen: () => setMenuOpen(true),
+    onMenuClose: () => setMenuOpen(false),
+    onKeyDown: (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !menuOpen) {
+        event.preventDefault();
+        onClose();
+      }
+    },
+  } as const;
 
   return (
     <dialog
-      ref={dialogRef}
+      ref={setDialog}
       className="app-dialog chart-option-dialog"
       aria-labelledby={id + '-title'}
       aria-describedby={id + '-description'}
@@ -72,27 +100,24 @@ export function ChartRateConfig({
           <>
             <div className="app-dialog-field">
               <label className="app-dialog-label" htmlFor={id + '-source'}>Rate input</label>
-              <select
-                id={id + '-source'}
-                className="app-dialog-select"
-                value={source ?? ''}
-                onInput={event => setSource(event.currentTarget.value === 'cumulative-sum' ? 'cumulative-sum' : undefined)}
-              >
-                <option value="">Aggregated values</option>
-                <option value="cumulative-sum">Cumulative sum</option>
-              </select>
+              <Select
+                {...selectProps}
+                inputId={id + '-source'}
+                options={RATE_SOURCE_OPTIONS}
+                value={RATE_SOURCE_OPTIONS.find(option => option.value === (source ?? ''))}
+                onChange={option => setSource(option?.value || undefined)}
+              />
             </div>
             {source !== 'cumulative-sum' && (
               <div className="app-dialog-field">
                 <label className="app-dialog-label" htmlFor={id + '-aggregate'}>Aggregate per X value</label>
-                <select
-                  id={id + '-aggregate'}
-                  className="app-dialog-select"
-                  value={rateAggregate}
-                  onInput={event => setRateAggregate(event.currentTarget.value as AggregateFunc)}
-                >
-                  {aggregateOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                </select>
+                <Select
+                  {...selectProps}
+                  inputId={id + '-aggregate'}
+                  options={aggregateOptions}
+                  value={aggregateOptions.find(option => option.value === rateAggregate)}
+                  onChange={option => { if (option) setRateAggregate(option.value); }}
+                />
               </div>
             )}
           </>
@@ -127,24 +152,25 @@ export function ChartRateConfig({
             {usesTime && (
               <div className="app-dialog-field">
                 <label className="app-dialog-label" htmlFor={id + '-smoothing-unit'}>Window time unit</label>
-                <select id={id + '-smoothing-unit'} className="app-dialog-select" value={windowUnit} onInput={event => setWindowUnit(event.currentTarget.value as ChartRateTimeUnit)}>
-                  {RATE_TIME_UNITS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                </select>
+                <Select
+                  {...selectProps}
+                  inputId={id + '-smoothing-unit'}
+                  options={RATE_TIME_UNITS}
+                  value={RATE_TIME_UNITS.find(option => option.value === windowUnit)}
+                  onChange={option => { if (option) setWindowUnit(option.value); }}
+                />
               </div>
             )}
             <div className="app-dialog-field">
               <label className="app-dialog-label" htmlFor={id + '-weighting'}>Window weighting</label>
-              <select
-                id={id + '-weighting'}
-                className="app-dialog-select"
-                value={weighting ?? ''}
-                onInput={event => setWeighting(event.currentTarget.value === 'recent' ? 'recent' : undefined)}
-                aria-describedby={id + '-weighting-hint'}
-              >
-                <option value="">Equal</option>
-                <option value="recent">More weight on recent values</option>
-              </select>
-              <p className="chart-config-hint" id={id + '-weighting-hint'}>
+              <Select
+                {...selectProps}
+                inputId={id + '-weighting'}
+                options={WEIGHTING_OPTIONS}
+                value={WEIGHTING_OPTIONS.find(option => option.value === (weighting ?? ''))}
+                onChange={option => setWeighting(option?.value || undefined)}
+              />
+              <p className="chart-config-hint">
                 Recent weighting gives newer values more influence and tapers older values toward zero.
               </p>
             </div>
