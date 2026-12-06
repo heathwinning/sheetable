@@ -99,6 +99,12 @@ export interface ColumnModifier {
 }
 
 export type ChartRateTimeUnit = 'second' | 'minute' | 'hour' | 'day' | 'week';
+export type ChartFilterType = 'multi' | 'single' | 'range';
+
+export interface ChartFilterConfig {
+  column: string;
+  type?: ChartFilterType;
+}
 
 export interface ChartConfig {
   id: string;
@@ -140,7 +146,7 @@ export interface ChartConfig {
   filterOperator?: FilterOperator;
   /** @deprecated use filters[] */
   filterValue?: string;
-  filters?: { column: string }[];
+  filters?: ChartFilterConfig[];
 }
 
 export interface ChartLayoutItem {

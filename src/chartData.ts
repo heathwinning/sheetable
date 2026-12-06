@@ -1,26 +1,9 @@
-import { cumsum } from 'd3-array';
+import { cumsum, extent } from 'd3-array';
 import { millisecondsInDay, millisecondsInHour, millisecondsInMinute, millisecondsInSecond, millisecondsInWeek } from 'date-fns/constants';
 import { parseISO } from 'date-fns/parseISO';
 import type { AggregateFunc, ChartConfig, ChartRateTimeUnit, DateFeature, Row } from './types';
-import { applyColumnExpression, applyDateFeature, parseColumnExpression, stripFeature } from './columnExpressions';
+import { applyDateFeature, parseColumnExpression } from './columnExpressions';
 import type { ColumnPath } from './columnExpressions';
-
-// ── Row filtering ─────────────────────────────────────────────────────────────
-
-export function applyChartFilter(
-  rows: Row[],
-  filters: { column: string; values: string[] }[],
-  resolve: (table: string, row: Row, path: string) => string,
-  table: string,
-): Row[] {
-  let result = rows;
-  for (const { column, values } of filters) {
-    if (!column || values.length === 0) continue;
-    const lower = values.map(v => v.toLowerCase());
-    result = result.filter(row => lower.includes(applyColumnExpression(resolve(table, row, stripFeature(column)), column).trim().toLowerCase()));
-  }
-  return result;
-}
 
 // ── Aggregation ──────────────────────────────────────────────────────────────
 
@@ -190,8 +173,11 @@ function aggregateData(
   groupBy: string | undefined,
   resolveColumnPath: (tableName: string, row: Row, path: string) => string,
   tableName: string,
-  allRows?: Row[], // full unfiltered rows — used to determine complete X domain
-  rateStep?: RateStep,
+  { allRows, rateStep, cumulative }: {
+    allRows?: Row[]; // Full unfiltered rows determine the complete X domain.
+    rateStep?: RateStep;
+    cumulative: boolean;
+  },
 ): { data: ChartDatum[]; seriesKeys: string[] } {
   if (!xCol) return { data: [], seriesKeys: [] };
 
@@ -237,6 +223,7 @@ function aggregateData(
     x: label,
     values: seriesKeys.map(series => {
       const group = groups.get(x)?.get(series);
+      if (cumulative && !group) return null;
       const y = aggregateValue(group, agg);
       if (!rateStep || typeof x === 'string') return y;
       if (!group || !Number.isFinite(y)) return null;
@@ -280,15 +267,16 @@ export function buildPlotData(
 
   const { data, seriesKeys } = aggregateData(
     rows, config.xColumn, config.yColumn, config.aggregate, config.groupBy,
-    resolveColumnPath, config.table, allRows, rateStep,
+    resolveColumnPath, config.table, { allRows, rateStep, cumulative: transform === 'cumulative' },
   );
 
   if (transform === 'cumulative') {
     seriesKeys.forEach((_, seriesIndex) => {
+      const [first, last] = extent(data, (point, index) => point.values[seriesIndex] !== null ? index : undefined);
+      if (first === undefined || last === undefined) return;
+      // cumsum treats missing buckets as zero, so it carries the total across interior gaps.
       const totals = cumsum(data, point => point.values[seriesIndex]);
-      data.forEach((point, pointIndex) => {
-        point.values[seriesIndex] = totals[pointIndex];
-      });
+      for (let index = first; index <= last; index++) data[index].values[seriesIndex] = totals[index];
     });
   }
 

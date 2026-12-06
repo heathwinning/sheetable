@@ -2,8 +2,6 @@ import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react'
 import { parseISO } from 'date-fns/parseISO';
 import { useSheetRows } from './useSheetRows';
 import { useParams, useSearchParams } from 'react-router-dom';
-import Select from 'react-select';
-import { dialogSelectStyles } from './selectStyles';
 import GridLayout, { WidthProvider } from 'react-grid-layout/legacy';
 import 'react-grid-layout/css/styles.css';
 import 'react-resizable/css/styles.css';
@@ -21,9 +19,12 @@ import type { SelectionStats } from './SelectionSumBar';
 import type { UseAppStateReturn } from './useAppState';
 import type { ChartConfig, ChartLayoutItem, Row } from './types';
 import { applyChartValueFormat } from './chartFormat';
-import { applyChartFilter, buildPivotTable, buildPlotData, dimSortKey, getChartYTransform, type ChartDatum } from './chartData';
+import { buildPivotTable, buildPlotData, dimSortKey, getChartYTransform, type ChartDatum } from './chartData';
 import { ChartConfigModal } from './ChartConfigModal';
-import { DATE_FEATURES, applyColumnExpression, formatColumnExpression, getFeature, stripFeature } from './columnExpressions';
+import { ChartFilterControl } from './ChartFilterControl';
+import { applyChartFilters, getChartFilters, getChartFilterValues, getInitialChartFilterValues } from './chartFilters';
+import type { ChartFilter, ChartFilterValues } from './chartFilters';
+import { DATE_FEATURES, getFeature, stripFeature } from './columnExpressions';
 
 const RGL = WidthProvider(GridLayout);
 const CHART_COLORS = ['#6366f1', '#22d3ee', '#f59e0b', '#10b981', '#ef4444', '#8b5cf6', '#f97316', '#06b6d4'];
@@ -517,9 +518,10 @@ const ChartRendererInner: React.FC<{
       : <PivotTableGrid config={config} colDefs={colDefs} rowData={rowData} totalRow={totalRow} />;
   }
 
-  const isRate = getChartYTransform(config) === 'rate';
-  const noRateValues = isRate && !data.some(point => point.values.some(value => value !== null));
-  if (data.length === 0 || noRateValues) {
+  const transform = getChartYTransform(config);
+  const isRate = transform === 'rate';
+  const noValues = transform !== 'value' && !data.some(point => point.values.some(value => value !== null));
+  if (data.length === 0 || noValues) {
     const message = !isRate ? 'No data' : rateUnit
       ? 'Rate of change needs at least two observations at different X values in a series.'
       : 'Choose a numeric or date X column for rate of change.';
@@ -556,6 +558,12 @@ const ChartRendererInner: React.FC<{
     color: 'var(--color-text)',
     fontSize: 12,
   };
+  const showDot = (seriesIndex: number) => {
+    if (isRate) return true;
+    if (transform !== 'cumulative') return false;
+    const first = data.findIndex(point => point.values[seriesIndex] !== null);
+    return first !== -1 && !data.some((point, index) => index > first && point.values[seriesIndex] !== null);
+  };
 
   if (config.type === 'pie') {
     const pieData = data.map((d, i) => ({
@@ -584,7 +592,7 @@ const ChartRendererInner: React.FC<{
           <XAxis dataKey="x" name={config.xColumn} tick={{ fontSize: 11, fill: 'var(--color-text)' }} stroke="var(--color-border)" label={xAxisLabel} tickFormatter={xTickFormatter} />
           <YAxis dataKey="values[0]" name={config.yColumn} tick={{ fontSize: 11, fill: 'var(--color-text)' }} stroke="var(--color-border)" allowDecimals={isRate} label={yAxisLabel} tickFormatter={yTickFormatter} />
           <Tooltip cursor={{ strokeDasharray: '3 3' }} formatter={tooltipFormatter} labelFormatter={tooltipLabelFormatter} contentStyle={tooltipStyle} />
-          <Scatter isAnimationActive={false} data={isRate ? data.filter(point => point.values[0] !== null) : data} fill={CHART_COLORS[0]} />
+          <Scatter isAnimationActive={false} data={data.filter(point => point.values[0] !== null)} fill={CHART_COLORS[0]} />
         </ScatterChart>
       </ResponsiveContainer>
     );
@@ -617,7 +625,7 @@ const ChartRendererInner: React.FC<{
           <Tooltip formatter={tooltipFormatter} labelFormatter={tooltipLabelFormatter} contentStyle={tooltipStyle} />
           {seriesKeys.length > 1 && <Legend />}
           {seriesKeys.map((k, i) => (
-            <Line key={k} isAnimationActive={false} type="monotone" dataKey={`values[${i}]`} name={k} stroke={CHART_COLORS[i % CHART_COLORS.length]} dot={isRate} strokeWidth={2} />
+            <Line key={k} isAnimationActive={false} type="monotone" dataKey={`values[${i}]`} name={k} stroke={CHART_COLORS[i % CHART_COLORS.length]} dot={showDot(i)} strokeWidth={2} />
           ))}
         </LineChart>
       </ResponsiveContainer>
@@ -643,7 +651,7 @@ const ChartRendererInner: React.FC<{
             stroke={CHART_COLORS[i % CHART_COLORS.length]}
             fill={CHART_COLORS[i % CHART_COLORS.length] + '33'}
             strokeWidth={2}
-            dot={isRate}
+            dot={showDot(i)}
             stackId={areaStacked ? 'stack' : undefined}
           />
         ))}
@@ -703,13 +711,8 @@ export const ChartSheetPage: React.FC<{ state: UseAppStateReturn }> = ({ state }
   const [layout, setLayout] = useState<ChartLayoutItem[]>(() => chartSheet?.layout ?? []);
   const [editingChart, setEditingChart] = useState<ChartConfig | null>(null);
   const [isNewChart, setIsNewChart] = useState(false);
-  const [filterValues, setFilterValues] = useState<Record<string, Record<string, string[]>>>(() => {
-    const init: Record<string, Record<string, string[]>> = {};
-    for (const c of (chartSheet?.charts ?? [])) {
-      if (c.filterValue && c.filterColumn) init[c.id] = { [c.filterColumn]: [c.filterValue] };
-    }
-    return init;
-  });
+  const [filterValues, setFilterValues] = useState<Record<string, ChartFilterValues>>(() =>
+    getInitialChartFilterValues(chartSheet?.charts ?? []));
 
   useEffect(() => {
     const mediaQuery = window.matchMedia('(max-width: 600px)');
@@ -736,13 +739,7 @@ export const ChartSheetPage: React.FC<{ state: UseAppStateReturn }> = ({ state }
     if (chartSheet) {
       setCharts(chartSheet.charts);
       setLayout(chartSheet.layout);
-      setFilterValues(() => {
-        const init: Record<string, Record<string, string[]>> = {};
-        for (const c of chartSheet.charts) {
-          if (c.filterValue && c.filterColumn) init[c.id] = { [c.filterColumn]: [c.filterValue] };
-        }
-        return init;
-      });
+      setFilterValues(getInitialChartFilterValues(chartSheet.charts));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chartId, !!chartSheet]);
@@ -821,29 +818,23 @@ export const ChartSheetPage: React.FC<{ state: UseAppStateReturn }> = ({ state }
       data: ChartDatum[];
       seriesKeys: string[];
       rateUnit?: string;
+      filters: ChartFilter[];
       distinct: Record<string, string[]>;
     }>();
     for (const chart of charts) {
       const rows = state.getRows(chart.table);
-      const chartFilterVals = filterValues[chart.id] ?? {};
-      const effectiveFilters = chart.filters?.filter(f => f.column).length
-        ? chart.filters!
-        : (chart.filterColumn ? [{ column: chart.filterColumn }] : []);
-      const activeFilters = effectiveFilters
-        .filter(f => f.column)
-        .map(f => ({ column: f.column, values: chartFilterVals[f.column] ?? [] }));
-      const filteredRows = applyChartFilter(rows, activeFilters, state.resolveColumnPath, chart.table);
+      const filters = getChartFilters(chart, state.getColumnPaths(chart.table));
+      const filteredRows = applyChartFilters(rows, filters, filterValues[chart.id] ?? {}, state.resolveColumnPath, chart.table);
       const { data, seriesKeys, rateUnit } = buildPlotData(chart, filteredRows, state.resolveColumnPath, {
         allRows: rows, getColumnPaths: state.getColumnPaths,
       });
       const distinct: Record<string, string[]> = {};
-      for (const filter of effectiveFilters) {
-        if (!filter.column || distinct[filter.column]) continue;
-        distinct[filter.column] = [...new Set(
-          rows.map(row => applyColumnExpression(state.resolveColumnPath(chart.table, row, stripFeature(filter.column)), filter.column).trim()).filter(v => !!v)
-        )].sort((a, b) => dimSortKey(a, filter.column).localeCompare(dimSortKey(b, filter.column)));
+      for (const filter of filters) {
+        if (filter.type === 'range') continue;
+        distinct[filter.key] = getChartFilterValues(rows, filter, state.resolveColumnPath, chart.table)
+          .sort((a, b) => dimSortKey(a, filter.expression).localeCompare(dimSortKey(b, filter.expression)));
       }
-      result.set(chart.id, { filteredRows, data, seriesKeys, rateUnit, distinct });
+      result.set(chart.id, { filteredRows, data, seriesKeys, rateUnit, filters, distinct });
     }
     return result;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -908,10 +899,7 @@ export const ChartSheetPage: React.FC<{ state: UseAppStateReturn }> = ({ state }
             isResizable={canEdit && editLayout}
           >
             {charts.map(chart => {
-              const { filteredRows, data, seriesKeys, rateUnit, distinct } = chartData.get(chart.id)!;
-              const effectiveFilters = chart.filters?.filter(f => f.column).length
-                ? chart.filters!
-                : (chart.filterColumn ? [{ column: chart.filterColumn }] : []);
+              const { filteredRows, data, seriesKeys, rateUnit, filters, distinct } = chartData.get(chart.id)!;
               return (
                 <div
                   key={chart.id}
@@ -956,40 +944,22 @@ export const ChartSheetPage: React.FC<{ state: UseAppStateReturn }> = ({ state }
                         </div>
                       )}
                     </div>
-                    {effectiveFilters.filter(f => f.column).length > 0 && (() => {
-                      const colPaths = state.getColumnPaths(chart.table);
-                      const chartFilterVals2 = filterValues[chart.id] ?? {};
-                      return (
-                        <div
-                          className="chart-controls"
-                          style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}
-                        >
-                          {effectiveFilters.filter(f => f.column).map(f => {
-                            const fullLabel = formatColumnExpression(f.column, colPaths);
-                            const colLabel = fullLabel.includes(' → ') ? fullLabel.split(' → ').pop()! : fullLabel;
-                            const curVals = chartFilterVals2[f.column] ?? [];
-                            const distinctValues = distinct[f.column] ?? [];
-                            return (
-                              <Select
-                                key={f.column}
-                                styles={dialogSelectStyles}
-                                isMulti
-                                value={curVals.map(v => ({ value: v, label: v }))}
-                                options={distinctValues.map(v => ({ value: v, label: v }))}
-                                onChange={opts => setFilterValues(prev => ({
-                                  ...prev,
-                                  [chart.id]: { ...(prev[chart.id] ?? {}), [f.column]: opts.map(o => o.value) },
-                                }))}
-                                placeholder={colLabel}
-                                isClearable
-                                menuPortalTarget={document.body}
-                                menuPlacement="auto"
-                              />
-                            );
-                          })}
-                        </div>
-                      );
-                    })()}
+                    {filters.length > 0 && (
+                      <div className="chart-controls chart-filter-controls">
+                        {filters.map(filter => (
+                          <ChartFilterControl
+                            key={filter.key}
+                            filter={filter}
+                            value={filterValues[chart.id]?.[filter.key]}
+                            options={distinct[filter.key] ?? []}
+                            onChange={value => setFilterValues(prev => ({
+                              ...prev,
+                              [chart.id]: { ...prev[chart.id], [filter.key]: value },
+                            }))}
+                          />
+                        ))}
+                      </div>
+                    )}
                   </div>
                   <div style={{ flex: 1, minHeight: 0, padding: '8px 4px 4px' }}>
                     <LazyMount>

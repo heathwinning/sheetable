@@ -1,10 +1,12 @@
-import { useId, useState } from 'react';
+import { useCallback, useId, useRef, useState } from 'react';
 import type { FC } from 'react';
 import Select from 'react-select';
-import { getChartYTransform, getRateXAxisKind, hasChartAxes, RATE_TIME_UNITS } from './chartData';
+import { getChartYTransform, getRateXAxisKind, hasChartAxes } from './chartData';
+import { getChartRangeKind, getSavedChartFilters } from './chartFilters';
+import { ChartRateConfig } from './ChartRateConfig';
 import { ColumnExpressionSelect } from './ColumnExpressionSelect';
 import { dialogSelectStyles } from './selectStyles';
-import type { AggregateFunc, ChartConfig, ChartRateTimeUnit, ChartType } from './types';
+import type { AggregateFunc, ChartConfig, ChartFilterConfig, ChartFilterType, ChartType } from './types';
 
 const FORMAT_HINT_ROWS: { tpl: string; desc: string }[] = [
   { tpl: '{value}',        desc: 'Raw number' },
@@ -54,20 +56,41 @@ const CHART_TYPE_OPTIONS = [
   { value: 'table', label: 'Table' },
 ];
 
-const AGGREGATE_OPTIONS = [
-  { value: 'count', label: 'Count' },
-  { value: 'sum', label: 'Sum' },
-  { value: 'avg', label: 'Average' },
-  { value: 'min', label: 'Min' },
-  { value: 'max', label: 'Max' },
-  { value: 'none', label: 'None (raw)' },
-];
+type AggregateOption = {
+  aggregate: AggregateFunc;
+  transform: 'value' | 'cumulative';
+  label: string;
+} | {
+  transform: 'rate';
+  label: string;
+};
 
-const Y_TRANSFORM_OPTIONS = [
-  { value: 'value', label: 'Value' },
-  { value: 'cumulative', label: 'Cumulative' },
-  { value: 'rate', label: 'Rate of change' },
+const AGGREGATE_LABELS = [
+  { aggregate: 'count', label: 'Count', cumulative: 'Cumulative count' },
+  { aggregate: 'sum', label: 'Sum', cumulative: 'Cumulative sum' },
+  { aggregate: 'avg', label: 'Average', cumulative: 'Cumulative sum of averages' },
+  { aggregate: 'min', label: 'Min', cumulative: 'Cumulative sum of minimums' },
+  { aggregate: 'max', label: 'Max', cumulative: 'Cumulative sum of maximums' },
+  { aggregate: 'none', label: 'None (raw)', cumulative: 'Cumulative sum of raw values' },
 ] as const;
+
+const AGGREGATE_OPTIONS: AggregateOption[] = AGGREGATE_LABELS.map(({ aggregate, label }) =>
+  ({ aggregate, transform: 'value', label }));
+const RATE_OPTION = { transform: 'rate', label: 'Rate of change' } as const;
+const AGGREGATE_GROUPS = [
+  { label: 'Per-X values', options: AGGREGATE_OPTIONS },
+  {
+    label: 'Cumulative totals',
+    options: AGGREGATE_LABELS.map<AggregateOption>(({ aggregate, cumulative }) =>
+      ({ aggregate, transform: 'cumulative', label: cumulative })),
+  },
+  {
+    label: 'Rates',
+    options: [RATE_OPTION],
+  },
+];
+const AXIS_AGGREGATE_OPTIONS = AGGREGATE_GROUPS.flatMap(group => group.options);
+const RATE_AGGREGATE_OPTIONS = AGGREGATE_LABELS.map(({ aggregate, label }) => ({ value: aggregate, label }));
 
 const DIM_SORT_OPTIONS = [
   { value: 'none', label: 'None' },
@@ -137,13 +160,12 @@ export const ChartConfigModal: FC<{
   const id = useId();
   const [draft, setDraft] = useState<ChartConfig>(() => ({
     ...config,
-    filters: config.filters?.some(filter => filter.column)
-      ? config.filters
-      : config.filterColumn ? [{ column: config.filterColumn }] : config.filters,
+    filters: getSavedChartFilters(config),
     filterColumn: undefined,
   }));
-  const [rateStepAmount, setRateStepAmount] = useState(() => String(config.rateXStep?.size ?? 1));
-  const [rateTimeUnit, setRateTimeUnit] = useState<ChartRateTimeUnit>(config.rateXStep?.unit ?? 'day');
+  const [configuringRate, setConfiguringRate] = useState(false);
+  const [awaitingRateX, setAwaitingRateX] = useState(false);
+  const xColumnRef = useRef<HTMLDivElement>(null);
   const allPaths = getColumnPaths(draft.table);
   const valuePaths = allPaths.filter(path => path.type !== 'reference' && path.type !== 'image' && path.type !== 'bool');
 
@@ -152,15 +174,17 @@ export const ChartConfigModal: FC<{
   const isLegacyStacked = (draft.type as string) === 'area-stacked';
   const canStack = draft.type === 'bar' || draft.type === 'area' || isLegacyStacked;
   const canGroup = canStack || draft.type === 'line';
-  const yTransform = getChartYTransform(draft);
-  const isRate = hasAxes && yTransform === 'rate';
+  const yTransform = hasAxes ? getChartYTransform(draft) : 'value';
+  const isRate = yTransform === 'rate';
+  const aggregateOption = isRate ? RATE_OPTION : (hasAxes ? AXIS_AGGREGATE_OPTIONS : AGGREGATE_OPTIONS)
+    .find(option => option.transform === yTransform && option.aggregate === draft.aggregate);
   const rateXAxisKind = hasAxes ? getRateXAxisKind(draft.xColumn, allPaths) : undefined;
   const invalidRate = isRate && !rateXAxisKind;
-  const rateUsesTime = rateXAxisKind === 'date';
-  const rateStepSize = Number(rateStepAmount);
-  const rateUnitOption = RATE_TIME_UNITS.find(option => option.value === rateTimeUnit);
+  const rateStepSize = draft.rateXStep?.size ?? 1;
   const validRateStep = rateStepSize > 0 && Number.isFinite(rateStepSize);
-  const showYTransformHint = yTransform === 'cumulative' || !rateXAxisKind;
+  const rateTimeUnit = draft.rateXStep?.unit ?? 'day';
+  const rateUnitLabel = rateXAxisKind === 'date' ? rateTimeUnit : 'X unit';
+  const rateAggregateLabel = RATE_AGGREGATE_OPTIONS.find(option => option.value === draft.aggregate)?.label;
   const needsYCol = draft.aggregate !== 'count' && (draft.aggregate !== 'none' || isRate);
   const showValueFormat = needsYCol && !!draft.yColumn;
   const xColumnLabel = hasAxes ? 'X column' : 'Slice column';
@@ -172,12 +196,27 @@ export const ChartConfigModal: FC<{
   const set = <K extends keyof ChartConfig>(key: K, val: ChartConfig[K]) =>
     setDraft(d => ({ ...d, [key]: val }));
 
-  const save = () => {
-    if (!canSave) return;
-    onSave(isRate ? {
-      ...draft,
-      rateXStep: { size: rateStepSize, unit: rateUsesTime ? rateTimeUnit : undefined },
-    } : draft);
+  const changeFilter = (index: number, changes: Partial<ChartFilterConfig>) => {
+    setDraft(d => ({ ...d, filters: d.filters?.map((filter, i) => {
+      if (i !== index) return filter;
+      const next = { ...filter, ...changes };
+      if (next.type === 'range' && !getChartRangeKind(next.column, allPaths)) next.type = 'multi';
+      return next;
+    }) }));
+  };
+
+  const closeRateConfig = useCallback(() => setConfiguringRate(false), []);
+  const chooseXColumn = () => {
+    setAwaitingRateX(true);
+    closeRateConfig();
+    requestAnimationFrame(() => xColumnRef.current?.querySelector<HTMLElement>('[role="combobox"]')?.focus());
+  };
+  const changeXColumn = (expression: string) => {
+    set('xColumn', expression);
+    if (awaitingRateX && hasAxes && getRateXAxisKind(expression, allPaths)) {
+      setAwaitingRateX(false);
+      setConfiguringRate(true);
+    }
   };
 
   return (
@@ -273,13 +312,13 @@ export const ChartConfigModal: FC<{
             <section className="chart-config-section" aria-labelledby={id + '-horizontal'}>
               <h3 id={id + '-horizontal'}>{hasAxes ? 'X axis' : 'Slices'}</h3>
               <div className="chart-config-pair">
-                <div className="chart-config-field">
+                <div className="chart-config-field" ref={xColumnRef}>
                   <div className="app-dialog-label">{xColumnLabel}</div>
                   <ColumnExpressionSelect
                     columns={allPaths}
                     value={draft.xColumn}
                     label={xColumnLabel}
-                    onChange={expression => set('xColumn', expression)}
+                    onChange={changeXColumn}
                   />
                 </div>
                 {hasAxes && (
@@ -298,11 +337,35 @@ export const ChartConfigModal: FC<{
                 <label className="app-dialog-label" htmlFor={id + '-aggregate'}>Aggregate</label>
                 <Select
                   inputId={id + '-aggregate'}
-                  styles={dialogSelectStyles}
+                  aria-errormessage={invalidRate ? id + '-aggregate-hint' : undefined}
+                  aria-invalid={invalidRate}
+                  styles={{
+                    ...dialogSelectStyles,
+                    singleValue: base => ({ ...dialogSelectStyles.singleValue(base), whiteSpace: 'normal' }),
+                  }}
                   isSearchable={false}
-                  value={AGGREGATE_OPTIONS.find(o => o.value === draft.aggregate) ?? null}
-                  options={AGGREGATE_OPTIONS}
-                  onChange={opt => set('aggregate', (opt?.value ?? (isTableType ? 'sum' : 'count')) as AggregateFunc)}
+                  value={aggregateOption ?? null}
+                  options={hasAxes ? AGGREGATE_GROUPS : AGGREGATE_OPTIONS}
+                  getOptionValue={option => option.transform === 'rate' ? 'rate' : `${option.transform}:${option.aggregate}`}
+                  formatOptionLabel={(option, { context }) => option.transform === 'rate' && context === 'menu'
+                    ? <>{option.label} <span className="chart-config-hint">· Configure…</span></>
+                    : option.label}
+                  onChange={option => {
+                    if (!option) return;
+                    setAwaitingRateX(false);
+                    if (option.transform === 'rate') {
+                      setConfiguringRate(true);
+                      return;
+                    }
+                    setDraft(d => ({
+                      ...d,
+                      aggregate: option.aggregate,
+                      ...(hasAxes && {
+                        yTransform: option.transform === 'value' ? undefined : option.transform,
+                        cumulativeY: undefined,
+                      }),
+                    }));
+                  }}
                   menuPortalTarget={document.body}
                   menuPlacement="auto"
                 />
@@ -320,85 +383,24 @@ export const ChartConfigModal: FC<{
                 </div>
               )}
             </div>
-            {hasAxes && (
-              <div className="chart-config-field">
-                <label className="app-dialog-label" htmlFor={id + '-y-transform'}>Y values</label>
-                <Select
-                  inputId={id + '-y-transform'}
-                  aria-errormessage={invalidRate ? id + '-y-transform-hint' : undefined}
-                  aria-invalid={invalidRate}
-                  styles={{
-                    ...dialogSelectStyles,
-                    option: (base, state) => ({
-                      ...dialogSelectStyles.option(base, state),
-                      ...(state.isDisabled && { color: 'var(--color-text-muted)', cursor: 'not-allowed' }),
-                    }),
-                  }}
-                  isSearchable={false}
-                  value={Y_TRANSFORM_OPTIONS.find(option => option.value === yTransform)}
-                  options={Y_TRANSFORM_OPTIONS}
-                  isOptionDisabled={option => option.value === 'rate' && !rateXAxisKind}
-                  onChange={option => setDraft(d => ({
-                    ...d,
-                    yTransform: option?.value === 'value' ? undefined : option?.value,
-                    cumulativeY: undefined,
-                  }))}
-                  menuPortalTarget={document.body}
-                  menuPlacement="auto"
-                />
-                {showYTransformHint && (
-                  <div id={id + '-y-transform-hint'}>
-                    {yTransform === 'cumulative' && (
-                      <p className="chart-config-hint">Add each Y value to its series’ running total in the order shown on the X axis.</p>
-                    )}
-                    {!rateXAxisKind && (
-                      <p className="chart-config-hint">To use Rate of change, choose a numeric X column or set a date column to raw values, Year, or Year-Month.</p>
-                    )}
-                  </div>
-                )}
-              </div>
+            {hasAxes && (invalidRate || awaitingRateX) && (
+              <p className="chart-config-hint" id={id + '-aggregate-hint'}>
+                Choose a numeric X column or a date column set to raw values, Year, or Year-Month to configure the rate.
+              </p>
             )}
-            {isRate && rateXAxisKind && (
-              <div className="chart-config-field">
-                <div className="chart-config-pair">
-                  <div className="chart-config-field">
-                    <label className="app-dialog-label" htmlFor={id + '-rate-amount'}>
-                      {rateUsesTime ? 'Rate per' : 'Rate per (X units)'}
-                    </label>
-                    <input
-                      id={id + '-rate-amount'}
-                      className="app-dialog-input"
-                      type="number"
-                      inputMode="decimal"
-                      min={0}
-                      step="any"
-                      value={rateStepAmount}
-                      onChange={event => setRateStepAmount(event.target.value)}
-                      aria-invalid={!validRateStep}
-                      aria-describedby={id + '-rate-step-hint'}
-                    />
-                  </div>
-                  {rateUsesTime && (
-                    <div className="chart-config-field">
-                      <label className="app-dialog-label" htmlFor={id + '-rate-unit'}>Time unit</label>
-                      <Select
-                        inputId={id + '-rate-unit'}
-                        styles={dialogSelectStyles}
-                        isSearchable={false}
-                        value={rateUnitOption}
-                        options={RATE_TIME_UNITS}
-                        onChange={option => setRateTimeUnit(option?.value ?? 'day')}
-                        menuPortalTarget={document.body}
-                        menuPlacement="auto"
-                      />
-                    </div>
-                  )}
-                </div>
-                <p className="chart-config-hint" id={id + '-rate-step-hint'}>
-                  {validRateStep
-                    ? 'Divides each series’ change since its previous observation by the actual X gap, then scales it to this step.'
-                    : 'Enter a finite amount greater than zero.'}
-                </p>
+            {yTransform === 'cumulative' && (
+              <p className="chart-config-hint">Adds each plotted value to its series’ running total in X axis order.</p>
+            )}
+            {isRate && (
+              <div className="chart-config-filters-header">
+                {rateXAxisKind && validRateStep && (
+                  <p className="chart-config-hint">
+                    {rateAggregateLabel} per {rateStepSize} {rateUnitLabel}{rateStepSize === 1 ? '' : 's'}
+                  </p>
+                )}
+                <button type="button" className="btn-secondary btn-sm" onClick={() => setConfiguringRate(true)}>
+                  Edit rate settings
+                </button>
               </div>
             )}
             {hasAxes && (
@@ -464,16 +466,30 @@ export const ChartConfigModal: FC<{
             </div>
             {(draft.filters ?? []).map((f, i) => (
               <div key={i} className="chart-config-filter">
-                <ColumnExpressionSelect
-                  columns={allPaths}
-                  value={f.column}
-                  label={'Filter column ' + (i + 1)}
-                  onChange={expression => setDraft(d => {
-                    const filters = [...(d.filters ?? [])];
-                    filters[i] = { column: expression };
-                    return { ...d, filters };
-                  })}
-                />
+                <div className="chart-config-pair">
+                  <div className="chart-config-field">
+                    <div className="app-dialog-label">Column</div>
+                    <ColumnExpressionSelect
+                      columns={allPaths}
+                      value={f.column}
+                      label={'Filter column ' + (i + 1)}
+                      onChange={column => changeFilter(i, { column })}
+                    />
+                  </div>
+                  <label className="chart-config-field">
+                    <span className="app-dialog-label">Filter type</span>
+                    <select
+                      className="app-dialog-select"
+                      aria-label={'Filter type ' + (i + 1)}
+                      value={f.type === 'range' && !getChartRangeKind(f.column, allPaths) ? 'multi' : f.type ?? 'multi'}
+                      onInput={event => changeFilter(i, { type: event.currentTarget.value as ChartFilterType })}
+                    >
+                      <option value="multi">Multi-select</option>
+                      <option value="single">Single select</option>
+                      <option value="range" disabled={!getChartRangeKind(f.column, allPaths)}>Range</option>
+                    </select>
+                  </label>
+                </div>
                 <button
                   type="button"
                   className="app-dialog-close"
@@ -486,11 +502,25 @@ export const ChartConfigModal: FC<{
         </div>
         <footer className="chart-config-footer">
           <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
-          <button type="button" className="btn-primary" onClick={save} disabled={!canSave}>
+          <button type="button" className="btn-primary" onClick={() => onSave(draft)} disabled={!canSave}>
             {isNew ? 'Add Chart' : 'Save'}
           </button>
         </footer>
       </div>
+      {configuringRate && (
+        <ChartRateConfig
+          aggregate={draft.aggregate}
+          aggregateOptions={RATE_AGGREGATE_OPTIONS}
+          rateXStep={draft.rateXStep}
+          rateXAxisKind={rateXAxisKind}
+          onClose={closeRateConfig}
+          onChooseXColumn={chooseXColumn}
+          onApply={(aggregate, rateXStep) => {
+            setDraft(d => ({ ...d, aggregate, yTransform: 'rate', rateXStep, cumulativeY: undefined }));
+            closeRateConfig();
+          }}
+        />
+      )}
     </div>
   );
 };
