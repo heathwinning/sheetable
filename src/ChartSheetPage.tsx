@@ -519,13 +519,13 @@ const ChartRendererInner: React.FC<{
   }
 
   const transform = getChartYTransform(config);
-  const isRate = transform === 'rate';
-  const isSmoothed = isRate && !!config.rateSmoothing;
+  const isRolling = transform === 'rolling';
+  const isRate = transform === 'rate' || isRolling;
   const noValues = transform !== 'value' && !data.some(point => point.values.some(value => value !== null));
   if (data.length === 0 || noValues) {
     const message = !isRate ? 'No data'
-      : !rateUnit ? 'Choose a numeric or date X column for rate of change.'
-      : isSmoothed ? 'A smoothed rate needs observations spanning the full smoothing window.'
+      : !rateUnit ? 'Choose a compatible numeric or date X column.'
+      : isRolling ? 'A rolling average needs observations spanning the full window.'
       : 'Rate of change needs at least two observations at different X values in a series.';
     return (
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--color-text-muted)', fontSize: 13 }}>
@@ -534,7 +534,7 @@ const ChartRendererInner: React.FC<{
     );
   }
   const xLabel = config.xLabel;
-  const yLabel = config.yLabel || (rateUnit && `${isSmoothed ? 'Smoothed change' : 'Change'} per ${rateUnit}`);
+  const yLabel = config.yLabel || (rateUnit && `${isRolling ? 'Rolling average' : 'Change'} per ${rateUnit}`);
   const margin = {
     top: 4,
     right: 16,

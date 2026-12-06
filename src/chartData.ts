@@ -1,7 +1,7 @@
 import { bisector, cumsum, extent } from 'd3-array';
 import { millisecondsInDay, millisecondsInHour, millisecondsInMinute, millisecondsInSecond, millisecondsInWeek } from 'date-fns/constants';
 import { parseISO } from 'date-fns/parseISO';
-import type { AggregateFunc, ChartConfig, ChartRateSpan, ChartRateTimeUnit, DateFeature, Row } from './types';
+import type { AggregateFunc, ChartConfig, ChartRateSmoothing, ChartRateSpan, ChartRateTimeUnit, DateFeature, Row } from './types';
 import { applyDateFeature, parseColumnExpression } from './columnExpressions';
 import type { ColumnPath } from './columnExpressions';
 
@@ -284,12 +284,73 @@ function applySeriesRates(data: ChartDatum[], positions: number[], index: number
   }
 }
 
+function getRateBucketSize(xColumn: string, columns: ColumnPath[]): number {
+  const { col, feature } = parseColumnExpression(xColumn);
+  if (feature === 'week') return millisecondsInWeek;
+  if (feature === 'dayofyear' || (!feature && columns.some(column => column.path === col && column.type === 'date'))) {
+    return millisecondsInDay;
+  }
+  return 0;
+}
+
+function applyRollingAverage(
+  data: ChartDatum[], positions: number[], index: number, scale: RateScale,
+  window: number, bucketSize: number, weightRecent: boolean,
+) {
+  const [first, last] = extent(data, (point, i) => point.values[index] !== null ? i : undefined);
+  if (first === undefined || last === undefined) return;
+
+  // Use the sum of the weights for daily/weekly buckets and the area under
+  // the weight curve for events with no fixed bucket size.
+  const bucketCount = bucketSize ? Math.ceil(window / bucketSize) : 0;
+  const normalization = bucketSize
+    ? bucketCount * bucketSize * (weightRecent ? 1 - ((bucketCount - 1) * bucketSize) / window / 2 : 1)
+    : window * (weightRecent ? 0.5 : 1);
+  const units = normalization / scale.unitSize / scale.size;
+  const harvests = data.slice(first, last + 1).map(point => point.values[index] ?? 0);
+  let start = first;
+  let activeHarvests = 0;
+  let total = 0;
+  let weighted = 0;
+  let previousX = positions[first];
+
+  for (let i = first; i <= last; i++) {
+    const x = positions[i];
+    // As the window advances, every retained harvest loses the same weight per unit of X.
+    while (start < i && x - positions[start] >= window) {
+      const harvest = harvests[start - first];
+      if (harvest !== 0) activeHarvests--;
+      total -= harvest;
+      if (weightRecent) weighted -= harvest * (1 - (previousX - positions[start]) / window);
+      start++;
+    }
+    const harvest = harvests[i - first];
+    if (!activeHarvests) {
+      total = 0;
+      weighted = 0;
+    }
+    if (weightRecent) weighted += harvest - total * ((x - previousX) / window);
+    total += harvest;
+    if (harvest !== 0) activeHarvests++;
+    previousX = x;
+    const rate = (weightRecent ? weighted : total) / units;
+    data[i].values[index] = x - positions[first] >= window && Number.isFinite(rate) ? rate : null;
+  }
+}
+
 export function hasChartAxes(type: ChartConfig['type']): boolean {
   return type !== 'pie' && type !== 'table';
 }
 
-export function getChartYTransform(config: ChartConfig): 'value' | 'cumulative' | 'rate' {
+export function getChartRollingWindow(config: ChartConfig): ChartRateSmoothing | undefined {
+  const window = config.yTransform === 'rolling' ? config.rollingWindow
+    : config.yTransform === 'rate' ? config.rateSmoothing : undefined;
+  return window && Number.isFinite(window.size) && window.size > 0 ? window : undefined;
+}
+
+export function getChartYTransform(config: ChartConfig): 'value' | 'cumulative' | 'rate' | 'rolling' {
   if (!hasChartAxes(config.type)) return 'value';
+  if (config.yTransform === 'rate' && getChartRollingWindow(config)) return 'rolling';
   return config.yTransform ?? (config.cumulativeY ? 'cumulative' : 'value');
 }
 
@@ -306,16 +367,32 @@ export function buildPlotData(
 ): { data: ChartDatum[]; seriesKeys: string[]; rateUnit?: string } {
   if (config.type === 'table') return { data: [], seriesKeys: [] };
   const transform = getChartYTransform(config);
-  const rateAxis = transform === 'rate' ? getRateXAxisKind(config.xColumn, getColumnPaths(config.table), config.groupBy) : undefined;
-  if (transform === 'rate' && !rateAxis) return { data: [], seriesKeys: [] };
+  const isRolling = transform === 'rolling';
+  const needsRateAxis = isRolling || transform === 'rate';
+  const columns = needsRateAxis ? getColumnPaths(config.table) : [];
+  const rateAxis = needsRateAxis ? getRateXAxisKind(config.xColumn, columns, config.groupBy) : undefined;
+  if (needsRateAxis && !rateAxis) return { data: [], seriesKeys: [] };
   const rateScale = rateAxis ? getRateScale(rateAxis, config.rateXStep) : undefined;
   const rateOfCumulative = !!rateAxis && config.rateSource === 'cumulative-sum';
+  const smoothing = isRolling ? getChartRollingWindow(config) : undefined;
+  const window = rateAxis && smoothing
+    ? smoothing.size * getRateScale(rateAxis, smoothing).unitSize : 0;
+  if (isRolling && (!(window > 0) || !Number.isFinite(window))) return { data: [], seriesKeys: [], rateUnit: rateScale?.label };
+  // Older equal-weighted charts use an interpolated change across the window.
+  const weightRecent = smoothing?.weighting === 'recent';
+  const useRollingTotals = isRolling && (config.yTransform === 'rolling' || (rateOfCumulative && weightRecent));
   const cumulative = transform === 'cumulative' || rateOfCumulative;
 
   const { data, seriesKeys, positions } = aggregateData(
-    rows, config.xColumn, config.yColumn, rateOfCumulative ? 'sum' : config.aggregate, config.groupBy,
-    resolveColumnPath, config.table, { allRows, rateAxis, cumulative },
+    rows, config.xColumn, config.yColumn, rateOfCumulative || useRollingTotals ? 'sum' : config.aggregate, config.groupBy,
+    resolveColumnPath, config.table, { allRows, rateAxis, cumulative: cumulative || useRollingTotals },
   );
+
+  if (useRollingTotals && rateScale) {
+    const bucketSize = getRateBucketSize(config.xColumn, columns);
+    seriesKeys.forEach((_, index) => applyRollingAverage(data, positions, index, rateScale, window, bucketSize, weightRecent));
+    return { data, seriesKeys, rateUnit: rateScale.label };
+  }
 
   if (cumulative) {
     seriesKeys.forEach((_, seriesIndex) => {
@@ -327,10 +404,7 @@ export function buildPlotData(
     });
   }
 
-  if (rateAxis && rateScale) {
-    const smoothing = config.rateSmoothing;
-    const window = smoothing && Number.isFinite(smoothing.size) && smoothing.size > 0
-      ? smoothing.size * getRateScale(rateAxis, smoothing).unitSize : 0;
+  if (rateScale) {
     seriesKeys.forEach((_, index) => applySeriesRates(data, positions, index, rateScale, window));
   }
 

@@ -1,9 +1,9 @@
 import { useCallback, useId, useRef, useState } from 'react';
 import type { FC } from 'react';
 import Select from 'react-select';
-import { formatChartRateSpan, getChartYTransform, getRateXAxisKind, hasChartAxes } from './chartData';
+import { formatChartRateSpan, getChartRollingWindow, getChartYTransform, getRateXAxisKind, hasChartAxes } from './chartData';
 import { getChartRangeKind, getSavedChartFilters } from './chartFilters';
-import { ChartRateConfig } from './ChartRateConfig';
+import { ChartRateConfig, type ChartRateMode } from './ChartRateConfig';
 import { ColumnExpressionSelect } from './ColumnExpressionSelect';
 import { dialogSelectStyles } from './selectStyles';
 import type { AggregateFunc, ChartConfig, ChartFilterConfig, ChartFilterType, ChartType } from './types';
@@ -61,7 +61,7 @@ type AggregateOption = {
   transform: 'value' | 'cumulative';
   label: string;
 } | {
-  transform: 'rate';
+  transform: ChartRateMode;
   label: string;
 };
 
@@ -77,6 +77,7 @@ const AGGREGATE_LABELS = [
 const AGGREGATE_OPTIONS: AggregateOption[] = AGGREGATE_LABELS.map(({ aggregate, label }) =>
   ({ aggregate, transform: 'value', label }));
 const RATE_OPTION = { transform: 'rate', label: 'Rate of change' } as const;
+const ROLLING_OPTION = { transform: 'rolling', label: 'Rolling average' } as const;
 const AGGREGATE_GROUPS = [
   { label: 'Per-X values', options: AGGREGATE_OPTIONS },
   {
@@ -86,7 +87,7 @@ const AGGREGATE_GROUPS = [
   },
   {
     label: 'Rates',
-    options: [RATE_OPTION],
+    options: [RATE_OPTION, ROLLING_OPTION],
   },
 ];
 const AXIS_AGGREGATE_OPTIONS = AGGREGATE_GROUPS.flatMap(group => group.options);
@@ -163,8 +164,8 @@ export const ChartConfigModal: FC<{
     filters: getSavedChartFilters(config),
     filterColumn: undefined,
   }));
-  const [configuringRate, setConfiguringRate] = useState(false);
-  const [awaitingRateX, setAwaitingRateX] = useState(false);
+  const [configuringRate, setConfiguringRate] = useState<ChartRateMode>();
+  const [awaitingRateX, setAwaitingRateX] = useState<ChartRateMode>();
   const xColumnRef = useRef<HTMLDivElement>(null);
   const allPaths = getColumnPaths(draft.table);
   const valuePaths = allPaths.filter(path => path.type !== 'reference' && path.type !== 'image' && path.type !== 'bool');
@@ -176,21 +177,25 @@ export const ChartConfigModal: FC<{
   const canGroup = canStack || draft.type === 'line';
   const yTransform = hasAxes ? getChartYTransform(draft) : 'value';
   const isRate = yTransform === 'rate';
-  const aggregateOption = isRate ? RATE_OPTION : (hasAxes ? AXIS_AGGREGATE_OPTIONS : AGGREGATE_OPTIONS)
-    .find(option => option.transform === yTransform && option.aggregate === draft.aggregate);
+  const isRolling = yTransform === 'rolling';
+  const usesRateAxis = isRate || isRolling;
+  const legacyRolling = isRolling && draft.yTransform === 'rate';
+  const rollingWindow = getChartRollingWindow(draft);
+  const aggregateOption = isRolling ? ROLLING_OPTION : isRate ? RATE_OPTION
+    : (hasAxes ? AXIS_AGGREGATE_OPTIONS : AGGREGATE_OPTIONS)
+      .find(option => 'aggregate' in option && option.transform === yTransform && option.aggregate === draft.aggregate);
   const rateXAxisKind = hasAxes ? getRateXAxisKind(draft.xColumn, allPaths, draft.groupBy) : undefined;
-  const invalidRate = isRate && !rateXAxisKind;
-  const rateStepSize = draft.rateXStep?.size ?? 1;
-  const validRateStep = rateStepSize > 0 && Number.isFinite(rateStepSize);
+  const invalidRate = usesRateAxis && !rateXAxisKind;
   const rateAggregateLabel = draft.rateSource === 'cumulative-sum' ? 'Cumulative sum'
     : RATE_AGGREGATE_OPTIONS.find(option => option.value === draft.aggregate)?.label;
-  const needsYCol = draft.aggregate !== 'count' && (draft.aggregate !== 'none' || isRate);
-  const showValueFormat = isRate || (needsYCol && !!draft.yColumn);
+  const needsYCol = (isRolling && !legacyRolling)
+    || (draft.aggregate !== 'count' && (draft.aggregate !== 'none' || usesRateAxis));
+  const showValueFormat = usesRateAxis || (needsYCol && !!draft.yColumn);
   const xColumnLabel = hasAxes ? 'X column' : 'Slice column';
   const yColumnLabel = hasAxes ? 'Y column' : 'Value column';
   const canSave = (isTableType
     ? !!draft.tableRows?.length && draft.tableRows.every(Boolean) && (draft.tableColumns ?? []).every(Boolean)
-    : !!draft.xColumn) && (!needsYCol || !!draft.yColumn) && (!isRate || (!invalidRate && validRateStep));
+    : !!draft.xColumn) && (!needsYCol || !!draft.yColumn) && !invalidRate && (!isRolling || !!rollingWindow);
 
   const set = <K extends keyof ChartConfig>(key: K, val: ChartConfig[K]) =>
     setDraft(d => ({ ...d, [key]: val }));
@@ -204,16 +209,16 @@ export const ChartConfigModal: FC<{
     }) }));
   };
 
-  const closeRateConfig = useCallback(() => setConfiguringRate(false), []);
+  const closeRateConfig = useCallback(() => setConfiguringRate(undefined), []);
   const chooseXColumn = () => {
-    setAwaitingRateX(true);
+    setAwaitingRateX(configuringRate);
     closeRateConfig();
     requestAnimationFrame(() => xColumnRef.current?.querySelector<HTMLElement>('[role="combobox"]')?.focus());
   };
   const continueRateConfig = (xColumn: string, groupBy: string | undefined) => {
     if (awaitingRateX && hasAxes && getRateXAxisKind(xColumn, allPaths, groupBy)) {
-      setAwaitingRateX(false);
-      setConfiguringRate(true);
+      setAwaitingRateX(undefined);
+      setConfiguringRate(awaitingRateX);
     }
   };
 
@@ -348,15 +353,15 @@ export const ChartConfigModal: FC<{
                   value={aggregateOption ?? null}
                   options={hasAxes ? AGGREGATE_GROUPS : AGGREGATE_OPTIONS}
                   hideSelectedOptions={false}
-                  getOptionValue={option => option.transform === 'rate' ? 'rate' : `${option.transform}:${option.aggregate}`}
-                  formatOptionLabel={(option, { context }) => option.transform === 'rate' && context === 'menu'
+                  getOptionValue={option => 'aggregate' in option ? `${option.transform}:${option.aggregate}` : option.transform}
+                  formatOptionLabel={(option, { context }) => !('aggregate' in option) && context === 'menu'
                     ? <>{option.label} <span className="chart-config-hint">· Configure…</span></>
                     : option.label}
                   onChange={option => {
                     if (!option) return;
-                    setAwaitingRateX(false);
-                    if (option.transform === 'rate') {
-                      setConfiguringRate(true);
+                    setAwaitingRateX(undefined);
+                    if (!('aggregate' in option)) {
+                      setConfiguringRate(option.transform);
                       return;
                     }
                     setDraft(d => ({
@@ -394,10 +399,11 @@ export const ChartConfigModal: FC<{
             {yTransform === 'cumulative' && (
               <p className="chart-config-hint">Adds each plotted value to its series’ running total in X axis order.</p>
             )}
-            {isRate && rateXAxisKind && validRateStep && (
+            {usesRateAxis && rateXAxisKind && (
               <p className="chart-config-hint">
-                {rateAggregateLabel} per {formatChartRateSpan(rateXAxisKind, draft.rateXStep)}
-                {draft.rateSmoothing && ` · Smoothed over ${formatChartRateSpan(rateXAxisKind, draft.rateSmoothing)}`}
+                {isRolling && !legacyRolling ? 'Total' : rateAggregateLabel} per {formatChartRateSpan(rateXAxisKind, draft.rateXStep)}
+                {isRolling && rollingWindow && ` · Window of ${formatChartRateSpan(rateXAxisKind, rollingWindow)}`}
+                {isRolling && rollingWindow?.weighting === 'recent' && ' · Recent values weighted more'}
               </p>
             )}
             {hasAxes && (
@@ -510,16 +516,32 @@ export const ChartConfigModal: FC<{
       </div>
       {configuringRate && (
         <ChartRateConfig
+          mode={configuringRate}
+          legacyWindow={legacyRolling && rollingWindow?.weighting !== 'recent'}
           aggregate={draft.aggregate}
           aggregateOptions={RATE_AGGREGATE_OPTIONS}
-          rateSmoothing={draft.rateSmoothing}
-          rateSource={isRate ? draft.rateSource
+          rollingWindow={configuringRate === 'rolling' ? rollingWindow : undefined}
+          rateSource={isRate || legacyRolling ? draft.rateSource
             : yTransform === 'cumulative' && draft.aggregate === 'sum' ? 'cumulative-sum' : undefined}
           rateXAxisKind={rateXAxisKind}
           onClose={closeRateConfig}
           onChooseXColumn={chooseXColumn}
-          onApply={(aggregate, rateSmoothing, rateSource) => {
-            setDraft(d => ({ ...d, aggregate, yTransform: 'rate', rateSmoothing, rateSource, cumulativeY: undefined }));
+          onApply={settings => {
+            setDraft(d => {
+              if (settings.mode === 'rate') {
+                return {
+                  ...d, aggregate: settings.aggregate, yTransform: 'rate', rateSource: settings.source,
+                  rateSmoothing: undefined, rollingWindow: undefined, cumulativeY: undefined,
+                };
+              }
+              if (legacyRolling && rollingWindow?.weighting !== 'recent' && settings.window.weighting !== 'recent') {
+                return { ...d, rateSmoothing: settings.window };
+              }
+              return {
+                ...d, aggregate: 'sum', yTransform: 'rolling', rollingWindow: settings.window,
+                rateSmoothing: undefined, rateSource: undefined, cumulativeY: undefined,
+              };
+            });
             closeRateConfig();
           }}
         />

@@ -100,6 +100,7 @@ export interface ColumnModifier {
 
 export type ChartRateTimeUnit = 'second' | 'minute' | 'hour' | 'day' | 'week';
 export interface ChartRateSpan { size: number; unit?: ChartRateTimeUnit }
+export interface ChartRateSmoothing extends ChartRateSpan { weighting?: 'recent' }
 export type ChartFilterType = 'multi' | 'single' | 'range';
 
 export interface ChartFilterConfig {
@@ -116,9 +117,11 @@ export interface ChartConfig {
   yColumn: string;
   groupBy?: string;
   aggregate: AggregateFunc;
-  yTransform?: 'cumulative' | 'rate';
+  yTransform?: 'cumulative' | 'rate' | 'rolling';
   rateXStep?: ChartRateSpan;
-  rateSmoothing?: ChartRateSpan;
+  rollingWindow?: ChartRateSmoothing;
+  /** Legacy rolling averages saved as a rate with a window. */
+  rateSmoothing?: ChartRateSmoothing;
   rateSource?: 'cumulative-sum';
   /** @deprecated use yTransform */
   cumulativeY?: boolean;
