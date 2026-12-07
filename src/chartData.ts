@@ -340,6 +340,83 @@ function applyRollingAverage(
   }
 }
 
+function applyCenteredAverage(
+  data: ChartDatum[], positions: number[], index: number, scale: RateScale, window: number, bucketSize: number,
+) {
+  const [first, last] = extent(data, (point, i) => point.values[index] !== null ? i : undefined);
+  if (first === undefined || last === undefined) return;
+
+  const halfWindow = window / 2;
+  if (halfWindow <= 0) {
+    for (let i = first; i <= last; i++) data[i].values[index] = null;
+    return;
+  }
+  const unit = bucketSize || halfWindow;
+  // Whole buckets on either side keep the peak aligned to an observed X value.
+  const radius = bucketSize ? Math.floor((Math.ceil(window / bucketSize) - 1) / 2) : 1;
+  const peak = bucketSize ? radius + 1 : 1;
+  const normalization = bucketSize ? peak ** 2 : 1; // Sum of bucket weights or area under the triangle.
+  const unitsPerOutput = scale.size * (scale.unitSize / unit);
+  const coordinates = positions.slice(first, last + 1).map(position => {
+    const coordinate = (position - positions[first]) / unit;
+    return bucketSize ? Math.round(coordinate) : coordinate;
+  });
+
+  const sums = [0];
+  const moments = [0];
+  for (let offset = 0; offset < coordinates.length; offset++) {
+    const sample = data[first + offset].values[index] ?? 0;
+    sums.push(sums[offset] + sample);
+    moments.push(moments[offset] + sample * coordinates[offset]);
+  }
+
+  let left = 0;
+  let right = 0;
+  const lastCoordinate = coordinates[coordinates.length - 1];
+  for (let offset = 0; offset < coordinates.length; offset++) {
+    const x = coordinates[offset];
+    let rate: number | null = null;
+    if (x >= radius && lastCoordinate - x >= radius) {
+      while (coordinates[left] < x - radius) left++;
+      while (right < coordinates.length && coordinates[right] <= x + radius) right++;
+      // Sum the rising and falling linear weights using the totals and first moments.
+      const middle = offset + 1;
+      const older = (peak - x) * (sums[middle] - sums[left]) + (moments[middle] - moments[left]);
+      const newer = (peak + x) * (sums[right] - sums[middle]) - (moments[right] - moments[middle]);
+      const value = (older + newer) / normalization * unitsPerOutput;
+      if (Number.isFinite(value)) rate = value;
+    }
+    data[first + offset].values[index] = rate;
+  }
+}
+
+function fillCenteredBuckets(data: ChartDatum[], positions: number[], xColumn: string, bucketSize: number) {
+  if (data.length < 2) return { data, positions };
+
+  const { feature } = parseColumnExpression(xColumn);
+  const first = positions[0];
+  const span = positions[positions.length - 1] - first;
+  // Keep every observation and cap the number of added points on long axes.
+  const stride = bucketSize * Math.max(1, Math.ceil(span / bucketSize / 2000));
+  const filledData: ChartDatum[] = [];
+  const filledPositions: number[] = [];
+  let next = first + stride;
+  for (let i = 0; i < positions.length; i++) {
+    const position = positions[i];
+    while (next < position) {
+      const label = feature === 'week' || feature === 'dayofyear' ? String(next / bucketSize)
+        : new Date(next).toISOString().split('T')[0];
+      filledData.push({ x: label, values: data[i].values.map(() => null) });
+      filledPositions.push(next);
+      next += stride;
+    }
+    if (next === position) next += stride;
+    filledData.push(data[i]);
+    filledPositions.push(position);
+  }
+  return { data: filledData, positions: filledPositions };
+}
+
 export function hasChartAxes(type: ChartConfig['type']): boolean {
   return type !== 'pie' && type !== 'table';
 }
@@ -352,7 +429,7 @@ export function getChartRollingWindow(config: ChartConfig): ChartRateSmoothing |
   const window = config.yTransform === 'rolling' ? config.rollingWindow
     : config.yTransform === 'rate' ? config.rateSmoothing : undefined;
   if (!window || !Number.isFinite(window.size) || window.size <= 0) return undefined;
-  return { ...window, weighting: window.weighting === 'recent' ? 'recent' : undefined };
+  return { ...window, weighting: window.weighting === 'recent' || window.weighting === 'centered' ? window.weighting : undefined };
 }
 
 export function getChartYTransform(config: ChartConfig): 'value' | 'cumulative' | 'rate' | 'rolling' {
@@ -388,17 +465,23 @@ export function buildPlotData(
   if (isRolling && (!(window > 0) || !Number.isFinite(window))) return { data: [], seriesKeys: [], rateUnit: rateScale?.label };
   // Older equal-weighted charts use an interpolated change across the window.
   const weightRecent = smoothing?.weighting === 'recent';
+  const weightCentered = smoothing?.weighting === 'centered';
   const isLegacyMedian = config.yTransform === 'median';
-  const useRollingTotals = isRolling && (config.yTransform === 'rolling' || isLegacyMedian || (rateOfCumulative && weightRecent));
+  const useRollingTotals = isRolling && (config.yTransform === 'rolling' || isLegacyMedian || weightCentered || (rateOfCumulative && weightRecent));
   const cumulative = transform === 'cumulative' || rateOfCumulative;
 
   const { data, seriesKeys, positions } = aggregateData(
     rows, config.xColumn, config.yColumn, rateOfCumulative || useRollingTotals ? 'sum' : config.aggregate, config.groupBy,
-    resolveColumnPath, config.table, { allRows, rateAxis, cumulative: cumulative || useRollingTotals },
+    resolveColumnPath, config.table, { allRows, rateAxis, cumulative: !weightCentered && (cumulative || useRollingTotals) },
   );
 
   if (useRollingTotals && rateScale) {
     const bucketSize = getRateBucketSize(config.xColumn, columns);
+    if (weightCentered) {
+      const points = bucketSize ? fillCenteredBuckets(data, positions, config.xColumn, bucketSize) : { data, positions };
+      seriesKeys.forEach((_, index) => applyCenteredAverage(points.data, points.positions, index, rateScale, window, bucketSize));
+      return { data: points.data, seriesKeys, rateUnit: rateScale.label };
+    }
     seriesKeys.forEach((_, index) => applyRollingAverage(data, positions, index, rateScale, window, bucketSize, weightRecent));
     return { data, seriesKeys, rateUnit: rateScale.label };
   }

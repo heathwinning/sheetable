@@ -19,7 +19,7 @@ import type { SelectionStats } from './SelectionSumBar';
 import type { UseAppStateReturn } from './useAppState';
 import type { ChartConfig, ChartLayoutItem, Row } from './types';
 import { applyChartValueFormat } from './chartFormat';
-import { buildPivotTable, buildPlotData, dimSortKey, getChartYTransform, type ChartDatum } from './chartData';
+import { buildPivotTable, buildPlotData, dimSortKey, getChartRollingWindow, getChartYTransform, type ChartDatum } from './chartData';
 import { ChartConfigModal } from './ChartConfigModal';
 import { ChartFilterControl } from './ChartFilterControl';
 import { applyChartFilters, getChartFilters, getChartFilterValues, getInitialChartFilterValues } from './chartFilters';
@@ -520,11 +520,13 @@ const ChartRendererInner: React.FC<{
 
   const transform = getChartYTransform(config);
   const isRolling = transform === 'rolling';
+  const isCentered = isRolling && getChartRollingWindow(config)?.weighting === 'centered';
   const isRate = transform === 'rate' || isRolling;
   const noValues = transform !== 'value' && !data.some(point => point.values.some(value => value !== null));
   if (data.length === 0 || noValues) {
     const message = !isRate ? 'No data'
       : !rateUnit ? 'Choose a compatible numeric or date X column.'
+      : isCentered ? 'A centered rolling average needs enough data on both sides of a plotted point.'
       : isRolling ? 'A rolling average needs observations spanning the full window.'
       : 'Rate of change needs at least two observations at different X values in a series.';
     return (
@@ -534,7 +536,7 @@ const ChartRendererInner: React.FC<{
     );
   }
   const xLabel = config.xLabel;
-  const yLabel = config.yLabel || (rateUnit && `${isRolling ? 'Rolling average' : 'Change'} per ${rateUnit}`);
+  const yLabel = config.yLabel || (rateUnit && `${isCentered ? 'Centered rolling average' : isRolling ? 'Rolling average' : 'Change'} per ${rateUnit}`);
   const margin = {
     top: 4,
     right: 16,

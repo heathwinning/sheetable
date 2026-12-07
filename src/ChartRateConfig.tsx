@@ -11,6 +11,7 @@ const RATE_SOURCE_OPTIONS = [
 const WEIGHTING_OPTIONS = [
   { value: '', label: 'Equal' },
   { value: 'recent', label: 'More weight on recent values' },
+  { value: 'centered', label: 'Centered' },
 ] as const;
 
 export type ChartRateMode = 'rate' | 'rolling';
@@ -82,11 +83,11 @@ export function ChartRateConfig({
       <h2 className="app-dialog-title" id={id + '-title'}>{isRolling ? 'Configure rolling average' : 'Configure rate of change'}</h2>
       <p className="app-dialog-message" id={id + '-description'}>
         {rateXAxisKind
-          ? isRolling ? 'Average totals over a trailing window and express the result per unit.'
+          ? isRolling ? 'Average totals over a window and express the result per unit.'
             : 'Measure change between consecutive observations using the actual X interval.'
           : 'Choose a numeric X column or a date column set to Raw value, Year, or Year-Month. Week of year and Day of year also work when grouped by Year of the same date column.'}
       </p>
-      {rateXAxisKind && legacyWindow && isRolling && weighting !== 'recent' && (
+      {rateXAxisKind && legacyWindow && isRolling && !weighting && (
         <p className="app-dialog-message">Equal weighting uses the smoothed-rate calculation saved with this chart.</p>
       )}
       <form onSubmit={event => {
@@ -171,7 +172,9 @@ export function ChartRateConfig({
                 onChange={option => setWeighting(option?.value || undefined)}
               />
               <p className="chart-config-hint">
-                Recent weighting gives newer values more influence and tapers older values toward zero.
+                {weighting === 'centered'
+                  ? 'Gives the most weight to the middle of the window. Points appear where the window fits on both sides.'
+                  : 'Recent weighting gives newer values more influence and tapers older values toward zero.'}
               </p>
             </div>
           </>

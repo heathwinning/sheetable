@@ -100,7 +100,7 @@ export interface ColumnModifier {
 
 export type ChartRateTimeUnit = 'second' | 'minute' | 'hour' | 'day' | 'week';
 export interface ChartRateSpan { size: number; unit?: ChartRateTimeUnit }
-export interface ChartRateSmoothing extends ChartRateSpan { weighting?: 'recent' }
+export interface ChartRateSmoothing extends ChartRateSpan { weighting?: 'recent' | 'centered' }
 export type ChartFilterType = 'multi' | 'single' | 'range';
 
 export interface ChartFilterConfig {

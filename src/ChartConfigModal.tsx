@@ -411,6 +411,7 @@ export const ChartConfigModal: FC<{
                 {isRolling && !legacyRolling ? 'Total' : rateAggregateLabel} per {formatChartRateSpan(rateXAxisKind, draft.rateXStep)}
                 {isRolling && rollingWindow && ` · Window of ${formatChartRateSpan(rateXAxisKind, rollingWindow)}`}
                 {isRolling && rollingWindow?.weighting === 'recent' && ' · Recent values weighted more'}
+                {isRolling && rollingWindow?.weighting === 'centered' && ' · Centered'}
               </p>
             )}
             {hasAxes && (
