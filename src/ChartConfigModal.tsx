@@ -528,7 +528,7 @@ export const ChartConfigModal: FC<{
       {configuringRate && (
         <ChartRateConfig
           mode={configuringRate}
-          legacyWindow={legacyRolling && rollingWindow?.weighting !== 'recent'}
+          legacyWindow={legacyRolling && !rollingWindow?.weighting}
           aggregate={draft.aggregate}
           aggregateOptions={RATE_AGGREGATE_OPTIONS}
           rollingWindow={configuringRate === 'rolling' ? rollingWindow : undefined}
@@ -542,15 +542,15 @@ export const ChartConfigModal: FC<{
               if (settings.mode === 'rate') {
                 return {
                   ...d, aggregate: settings.aggregate, yTransform: 'rate', rateSource: settings.source,
-                  rateSmoothing: undefined, rollingWindow: undefined, cumulativeY: undefined,
+                  rateSmoothing: undefined, rollingWindow: undefined, medianWindow: undefined, cumulativeY: undefined,
                 };
               }
-              if (legacyRolling && rollingWindow?.weighting !== 'recent' && settings.window.weighting !== 'recent') {
+              if (legacyRolling && !rollingWindow?.weighting && !settings.window.weighting) {
                 return { ...d, rateSmoothing: settings.window };
               }
               return {
                 ...d, aggregate: 'sum', yTransform: 'rolling', rollingWindow: settings.window,
-                rateSmoothing: undefined, rateSource: undefined, cumulativeY: undefined,
+                rateSmoothing: undefined, rateSource: undefined, medianWindow: undefined, cumulativeY: undefined,
               };
             });
             closeRateConfig();

@@ -117,9 +117,11 @@ export interface ChartConfig {
   yColumn: string;
   groupBy?: string;
   aggregate: AggregateFunc;
-  yTransform?: 'cumulative' | 'rate' | 'rolling';
+  yTransform?: 'cumulative' | 'rate' | 'rolling' | 'median';
   rateXStep?: ChartRateSpan;
   rollingWindow?: ChartRateSmoothing;
+  /** Legacy observation window, read as an equal-weighted rolling average. */
+  medianWindow?: number;
   /** Legacy rolling averages saved as a rate with a window. */
   rateSmoothing?: ChartRateSmoothing;
   rateSource?: 'cumulative-sum';

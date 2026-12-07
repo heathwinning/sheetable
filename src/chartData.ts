@@ -124,6 +124,8 @@ export const RATE_TIME_UNITS: ReadonlyArray<{ value: ChartRateTimeUnit; label: s
   { value: 'week', label: 'Weeks', milliseconds: millisecondsInWeek },
 ];
 
+const DEFAULT_LEGACY_MEDIAN_WINDOW = 7;
+
 interface RateScale {
   size: number;
   unitSize: number;
@@ -307,31 +309,31 @@ function applyRollingAverage(
     ? bucketCount * bucketSize * (weightRecent ? 1 - ((bucketCount - 1) * bucketSize) / window / 2 : 1)
     : window * (weightRecent ? 0.5 : 1);
   const units = normalization / scale.unitSize / scale.size;
-  const harvests = data.slice(first, last + 1).map(point => point.values[index] ?? 0);
+  const samples = data.slice(first, last + 1).map(point => point.values[index] ?? 0);
   let start = first;
-  let activeHarvests = 0;
+  let activeSamples = 0;
   let total = 0;
   let weighted = 0;
   let previousX = positions[first];
 
   for (let i = first; i <= last; i++) {
     const x = positions[i];
-    // As the window advances, every retained harvest loses the same weight per unit of X.
+    // As the window advances, every retained sample loses the same weight per unit of X.
     while (start < i && x - positions[start] >= window) {
-      const harvest = harvests[start - first];
-      if (harvest !== 0) activeHarvests--;
-      total -= harvest;
-      if (weightRecent) weighted -= harvest * (1 - (previousX - positions[start]) / window);
+      const sample = samples[start - first];
+      if (sample !== 0) activeSamples--;
+      total -= sample;
+      if (weightRecent) weighted -= sample * (1 - (previousX - positions[start]) / window);
       start++;
     }
-    const harvest = harvests[i - first];
-    if (!activeHarvests) {
+    const sample = samples[i - first];
+    if (!activeSamples) {
       total = 0;
       weighted = 0;
     }
-    if (weightRecent) weighted += harvest - total * ((x - previousX) / window);
-    total += harvest;
-    if (harvest !== 0) activeHarvests++;
+    if (weightRecent) weighted += sample - total * ((x - previousX) / window);
+    total += sample;
+    if (sample !== 0) activeSamples++;
     previousX = x;
     const rate = (weightRecent ? weighted : total) / units;
     data[i].values[index] = x - positions[first] >= window && Number.isFinite(rate) ? rate : null;
@@ -343,13 +345,19 @@ export function hasChartAxes(type: ChartConfig['type']): boolean {
 }
 
 export function getChartRollingWindow(config: ChartConfig): ChartRateSmoothing | undefined {
+  if (config.yTransform === 'median') {
+    const size = config.medianWindow ?? DEFAULT_LEGACY_MEDIAN_WINDOW;
+    return { size: Number.isSafeInteger(size) && size >= 3 ? size : DEFAULT_LEGACY_MEDIAN_WINDOW, unit: 'day' };
+  }
   const window = config.yTransform === 'rolling' ? config.rollingWindow
     : config.yTransform === 'rate' ? config.rateSmoothing : undefined;
-  return window && Number.isFinite(window.size) && window.size > 0 ? window : undefined;
+  if (!window || !Number.isFinite(window.size) || window.size <= 0) return undefined;
+  return { ...window, weighting: window.weighting === 'recent' ? 'recent' : undefined };
 }
 
 export function getChartYTransform(config: ChartConfig): 'value' | 'cumulative' | 'rate' | 'rolling' {
   if (!hasChartAxes(config.type)) return 'value';
+  if (config.yTransform === 'median') return 'rolling';
   if (config.yTransform === 'rate' && getChartRollingWindow(config)) return 'rolling';
   return config.yTransform ?? (config.cumulativeY ? 'cumulative' : 'value');
 }
@@ -380,7 +388,8 @@ export function buildPlotData(
   if (isRolling && (!(window > 0) || !Number.isFinite(window))) return { data: [], seriesKeys: [], rateUnit: rateScale?.label };
   // Older equal-weighted charts use an interpolated change across the window.
   const weightRecent = smoothing?.weighting === 'recent';
-  const useRollingTotals = isRolling && (config.yTransform === 'rolling' || (rateOfCumulative && weightRecent));
+  const isLegacyMedian = config.yTransform === 'median';
+  const useRollingTotals = isRolling && (config.yTransform === 'rolling' || isLegacyMedian || (rateOfCumulative && weightRecent));
   const cumulative = transform === 'cumulative' || rateOfCumulative;
 
   const { data, seriesKeys, positions } = aggregateData(
