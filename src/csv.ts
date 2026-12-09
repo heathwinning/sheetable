@@ -2,6 +2,15 @@ import type { TableSchema, Row } from './types';
 import { INTERNAL_ROW_ID } from './types';
 import { normalizeTemporalString } from './dateFormat';
 
+export function downloadCsv(csv: string, filename: string): void {
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 // Parse CSV text into rows
 export function parseCSV(text: string): string[][] {
   const rows: string[][] = [];

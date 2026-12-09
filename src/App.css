@@ -542,6 +542,11 @@ body {
 .app-dialog-btn-primary:hover { @apply opacity-90; }
 .app-dialog-btn-danger { @apply bg-danger text-white; }
 .app-dialog-btn-danger:hover { @apply opacity-90; }
+.grid-export-dialog {
+  @apply m-auto w-[400px] min-w-0 max-w-[calc(100%-2rem)] overflow-y-auto text-text;
+  max-height: calc(100dvh - 2rem);
+}
+.grid-export-dialog::backdrop { background: rgba(0, 0, 0, 0.4); }
 
 .agenda-filter-dialog {
   @apply m-auto w-[400px] min-w-0 max-w-[calc(100%-2rem)] overflow-y-auto text-text;

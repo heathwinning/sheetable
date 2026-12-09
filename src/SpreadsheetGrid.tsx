@@ -1,11 +1,11 @@
-import React, { useState, useCallback, useMemo, useRef, useEffect, useLayoutEffect } from 'react';
+import React, { useState, useCallback, useMemo, useRef, useEffect, useLayoutEffect, useImperativeHandle } from 'react';
 import type { TableSchema, Row, ValidationError } from './types';
 import { INTERNAL_ROW_ID } from './types';
 import { log } from './DebugLogger';
 import { useConfirm } from './DialogProvider';
 import { AgGridReact } from 'ag-grid-react';
 import { AllCommunityModule, themeQuartz } from 'ag-grid-community';
-import type { ColDef, GetRowIdParams, ValueSetterParams, RowClassParams, SelectionChangedEvent, PostSortRowsParams, FilterChangedEvent, ColumnResizedEvent, FirstDataRenderedEvent, CellEditingStartedEvent, CellEditingStoppedEvent, DisplayedColumnsChangedEvent } from 'ag-grid-community';
+import type { ColDef, GetRowIdParams, ValueSetterParams, RowClassParams, SelectionChangedEvent, PostSortRowsParams, FilterChangedEvent, ColumnResizedEvent, FirstDataRenderedEvent, CellEditingStartedEvent, CellEditingStoppedEvent, SelectionColumnDef } from 'ag-grid-community';
 import { SelectionSumBar } from './SelectionSumBar';
 import type { SelectionStats } from './SelectionSumBar';
 import type { CustomCellRendererProps } from 'ag-grid-react';
@@ -24,6 +24,15 @@ import { sharedDefaultColDef } from './gridDefaults';
 const DRAFT_ROW_ID = '_draft';
 const isDraftRowId = (rowId: unknown): rowId is string =>
   typeof rowId === 'string' && rowId.startsWith(DRAFT_ROW_ID);
+
+type GridCellPosition = { rowIndex: number; colId: string };
+
+export type GridExportScope = 'whole' | 'cells' | 'rows';
+
+export interface GridExportHandle {
+  getSelection: () => 'cells' | 'rows' | null;
+  getText: (scope: GridExportScope, separator: ',' | '\t') => string | undefined;
+}
 
 const ListTagsRenderer: React.FC<CustomCellRendererProps & { formatItem?: (item: string) => string }> = ({ value, formatItem }) => {
   const items = parseListItems(value ?? '');
@@ -72,6 +81,7 @@ function toSortableDateEpoch(value: unknown): number {
 }
 
 interface SpreadsheetGridProps {
+  exportRef?: React.Ref<GridExportHandle>;
   schema: TableSchema;
   rows: Row[];
   onEdit: (rowIndex: number, columnName: string, newValue: string) => ValidationError[];
@@ -106,7 +116,16 @@ const gridTheme = themeQuartz.withParams({
   columnBorder: true,
 });
 
+const selectionColumnDef: SelectionColumnDef = {
+  width: 28,
+  maxWidth: 28,
+  minWidth: 28,
+  pinned: false,
+  suppressHeaderMenuButton: true,
+};
+
 export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
+  exportRef,
   schema,
   rows,
   onEdit,
@@ -168,22 +187,45 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
 
   // Current selection range stored as { minRow, maxRow, minColIdx, maxColIdx }
   const selectionRef = useRef<{ minRow: number; maxRow: number; minColIdx: number; maxColIdx: number } | null>(null);
+  const selectionAnchorRef = useRef<GridCellPosition | null>(null);
   // Ordered list of column IDs (kept in sync with the grid)
   const colOrderRef = useRef<string[]>([]);
 
-  const updateColOrder = useCallback(() => {
-    const api = gridRef.current?.api;
-    if (!api) return;
-    const cols = api.getColumns();
-    colOrderRef.current = cols ? cols.map(c => c.getColId()) : [];
-  }, []);
-
   const clearCellSelection = useCallback(() => {
+    selectionAnchorRef.current = null;
+    if (!selectionRef.current) return;
     selectionRef.current = null;
     gridRef.current?.api?.refreshCells({ force: true });
     setCellStats(null);
     onCellSelectionStats?.(null);
   }, [onCellSelectionStats]);
+
+  useImperativeHandle(exportRef, () => ({
+    getSelection: () => selectionRef.current ? 'cells' : selectedRowIds.size > 0 ? 'rows' : null,
+    getText: (scope, separator) => {
+      const api = gridRef.current?.api;
+      if (!api) return;
+      const range = scope === 'cells' ? selectionRef.current : null;
+      if (scope === 'cells' && !range) return;
+      const columns = colOrderRef.current;
+      const columnKeys = range ? columns.slice(range.minColIdx, range.maxColIdx + 1) : columns;
+      if (columnKeys.length === 0) return;
+
+      let hasRows = false;
+      const data = api.getDataAsCsv({
+        columnKeys,
+        columnSeparator: separator,
+        onlySelected: scope === 'rows',
+        shouldRowBeSkipped: ({ node }) => {
+          if (!node.data || isDraftRowId(node.data[INTERNAL_ROW_ID]) || node.rowIndex === null) return true;
+          if (range && (node.rowIndex < range.minRow || node.rowIndex > range.maxRow)) return true;
+          hasRows = true;
+          return false;
+        },
+      });
+      return hasRows ? data : undefined;
+    },
+  }), [selectedRowIds.size]);
 
   // Highlight / un-highlight the cell being edited (AG Grid doesn't highlight
   // cells that use popup editors).
@@ -284,9 +326,15 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     });
   }, [setCellHighlight]);
 
-  const onDisplayedColumnsChanged = useCallback((_event: DisplayedColumnsChangedEvent) => {
-    updateColOrder();
-  }, [updateColOrder]);
+  const updateColOrder = useCallback(({ api }: Pick<FirstDataRenderedEvent, 'api'>) => {
+    const columns = api.getAllDisplayedColumns()
+      .filter(column => column.getColDef().field || column.getColDef().valueGetter)
+      .map(column => column.getColId());
+    const previous = colOrderRef.current;
+    if (columns.length === previous.length && columns.every((column, index) => column === previous[index])) return;
+    colOrderRef.current = columns;
+    clearCellSelection();
+  }, [clearCellSelection]);
 
   // Create a fresh draft row (local-only, not yet persisted)
   const makeDraftRow = useCallback((rowId: string): Row => {
@@ -398,9 +446,8 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     }
     autosizeGridColumns(event.api);
     hasAutosized.current = true;
-    const cols = event.api.getColumns();
-    colOrderRef.current = cols ? cols.map(c => c.getColId()) : [];
-  }, [draftPosition, readOnly, filterActive, rows.length, autosizeGridColumns, scrollToDraftBottom]);
+    updateColOrder(event);
+  }, [draftPosition, readOnly, filterActive, rows.length, autosizeGridColumns, scrollToDraftBottom, updateColOrder]);
 
   // Handle async data: if rows arrive after onFirstDataRendered (e.g. network load),
   // run autosize once when the first non-empty batch appears.
@@ -1028,12 +1075,10 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     const el = gridWrapperRef.current;
     if (!el) return;
 
-    // Anchor persists across taps (local to this effect; cleared when selection clears)
-    let anchorCell: { rowIndex: number; colId: string } | null = null;
     let downX = 0;
     let downY = 0;
 
-    const getCellAt = (x: number, y: number): { rowIndex: number; colId: string } | null => {
+    const getCellAt = (x: number, y: number): GridCellPosition | null => {
       let node = document.elementFromPoint(x, y) as HTMLElement | null;
       while (node && !node.classList.contains('ag-cell')) node = node.parentElement;
       if (!node) return null;
@@ -1047,7 +1092,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
       return { rowIndex, colId };
     };
 
-    const applyRange = (from: { rowIndex: number; colId: string }, to: { rowIndex: number; colId: string }) => {
+    const applyRange = (from: GridCellPosition, to: GridCellPosition) => {
       const api = gridRef.current?.api;
       if (!api) return;
       const colIds = colOrderRef.current;
@@ -1085,7 +1130,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
       }
     };
 
-    const isCellInSelection = (cell: { rowIndex: number; colId: string }): boolean => {
+    const isCellInSelection = (cell: GridCellPosition): boolean => {
       if (!selectionRef.current) return false;
       const sel = selectionRef.current;
       const colIdx = colOrderRef.current.indexOf(cell.colId);
@@ -1108,19 +1153,18 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
 
       const cell = getCellAt(e.clientX, e.clientY);
       if (!cell) {
-        // Tapped outside grid — clear
-        anchorCell = null;
         clearCellSelection();
         return;
       }
+      if (!colOrderRef.current.includes(cell.colId)) return;
 
+      const anchorCell = selectionAnchorRef.current;
       if (!anchorCell) {
         // No anchor yet: set anchor and highlight single cell
-        anchorCell = cell;
+        selectionAnchorRef.current = cell;
         applyRange(cell, cell);
       } else if (isCellInSelection(cell)) {
         // Tapped inside existing selection → clear
-        anchorCell = null;
         clearCellSelection();
       } else {
         // Tapped outside selection → extend rectangle from anchor
@@ -1196,12 +1240,11 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
         <span className="grid-status-spacer" />
         <button
           className={`btn-ghost btn-sm grid-sum-mode-btn${selectMode ? ' active' : ''}`}
-          title={selectMode ? 'Clear sum selection' : 'Tap cells to sum'}
+          aria-pressed={selectMode}
+          title={selectMode ? 'Clear cell selection' : 'Tap two corners to sum or export cells'}
           onClick={() => {
-            setSelectMode(m => {
-              if (m) clearCellSelection();
-              return !m;
-            });
+            if (selectMode) clearCellSelection();
+            setSelectMode(!selectMode);
           }}
         >
           Σ {selectMode ? 'Summing' : 'Sum'}
@@ -1232,14 +1275,15 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
           suppressNoRowsOverlay={true}
           postSortRows={postSortRows}
           rowSelection={rowSelectionConfig}
-          selectionColumnDef={{ width: 28, maxWidth: 28, minWidth: 28, pinned: false, suppressHeaderMenuButton: true }}
+          selectionColumnDef={selectionColumnDef}
           onSelectionChanged={onSelectionChanged}
           onFilterChanged={onFilterChanged}
+          onModelUpdated={clearCellSelection}
           onFirstDataRendered={onFirstDataRendered}
           onRowDataUpdated={onRowDataUpdated}
           defaultColDef={defaultColDef}
           onColumnResized={onColumnResized}
-          onDisplayedColumnsChanged={onDisplayedColumnsChanged}
+          onDisplayedColumnsChanged={updateColOrder}
           onCellEditingStarted={onCellEditingStarted}
           onCellEditingStopped={onCellEditingStopped}
         />

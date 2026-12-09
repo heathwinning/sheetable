@@ -8,9 +8,11 @@ import { AllCommunityModule, themeQuartz } from 'ag-grid-community';
 import type { ColDef, RowDragEndEvent } from 'ag-grid-community';
 import { useAppState } from './useAppState';
 import { SpreadsheetGrid } from './SpreadsheetGrid';
+import type { GridExportHandle } from './SpreadsheetGrid';
+import { GridExportButton } from './GridExportButton';
 import { useAlert, usePromptInput, useConfirm, useDialog } from './DialogProvider';
 import { useSheetRows } from './useSheetRows';
-import { rowsToCSV } from './csv';
+import { downloadCsv, rowsToCSV } from './csv';
 import * as api from './api';
 import type { UseAppStateReturn } from './useAppState';
 import type { BookMember, BookInvite, Row, TableSchema } from './types';
@@ -351,7 +353,7 @@ const ImportMenu: React.FC<{ bookId?: string; tableId: string }> = ({ bookId, ta
 };
 
 // --- Table View Page ---
-const TableViewPage: React.FC<{ state: UseAppStateReturn }> = ({ state }) => {
+const TableViewPage: React.FC<{ state: UseAppStateReturn; gridExportRef: React.RefObject<GridExportHandle | null> }> = ({ state, gridExportRef }) => {
   const { tableId, bookId } = useParams<{ tableId: string; bookId?: string }>();
   const showAlert = useAlert();
   const [openRecordRow, setOpenRecordRow] = useState<Row | null>(null);
@@ -488,6 +490,7 @@ const TableViewPage: React.FC<{ state: UseAppStateReturn }> = ({ state }) => {
           <>
             <SpreadsheetGrid
               key={tableId}
+              exportRef={gridExportRef}
               schema={activeSchema}
               rows={activeRows}
               readOnly={state.activeBookRole === 'viewer'}
@@ -790,7 +793,7 @@ const BookSidebar: React.FC<{ state: UseAppStateReturn; onMinimize: () => void }
 };
 
 // --- View Sheet Page ---
-const ViewSheetPage: React.FC<{ state: UseAppStateReturn }> = ({ state }) => {
+const ViewSheetPage: React.FC<{ state: UseAppStateReturn; gridExportRef: React.RefObject<GridExportHandle | null> }> = ({ state, gridExportRef }) => {
   const { viewId, bookId } = useParams<{ viewId: string; bookId?: string }>();
   const navigate = useNavigate();
   const confirm = useConfirm();
@@ -1046,7 +1049,8 @@ const ViewSheetPage: React.FC<{ state: UseAppStateReturn }> = ({ state }) => {
           />
         ) : (
           <SpreadsheetGrid
-            key={viewSheet.tableName}
+            key={JSON.stringify([viewId, viewSheet.tableName])}
+            exportRef={gridExportRef}
             schema={schema}
             rows={rows}
             readOnly={true}
@@ -2004,6 +2008,7 @@ const InviteAcceptPage: React.FC<{ state: ReturnType<typeof useAppState> }> = ({
 // --- Main App Shell ---
 const App: React.FC = () => {
   const state = useAppState();
+  const gridExportRef = useRef<GridExportHandle>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
   const [tabOrderOpen, setTabOrderOpen] = useState(false);
   const initialSheetRouteCheckedRef = useRef<string | null>(null);
@@ -2086,7 +2091,10 @@ const App: React.FC = () => {
   // Derive active view sheet ID for header actions
   const viewMatch = location.pathname.match(/\/view\/([^/]+)$/);
   const headerViewId = viewMatch ? decodeURIComponent(viewMatch[1]) : null;
-  const headerViewTableId = headerViewId ? (state.getViewSheet(headerViewId)?.tableName ?? null) : null;
+  const headerView = headerViewId ? state.getViewSheet(headerViewId) : undefined;
+  const headerViewTableId = headerView?.tableName;
+  const isCalendarView = headerView?.viewType === 'calendar' && state.getSchema(headerView.tableName)?.columns
+    .some(column => column.type === 'date' || column.type === 'datetime');
 
   // Derive active chart sheet ID for header actions
   const chartMatch = location.pathname.match(/\/chart\/([^/]+)$/);
@@ -2160,8 +2168,8 @@ const App: React.FC = () => {
     }
   };
 
-  const exportCSV = async (tableId = headerTableId) => {
-    if (!tableId || !state.bookReady || (headerBookId && headerBookId !== state.activeBookName)) return;
+  const exportTableCsv = async (tableId: string) => {
+    if (!state.bookReady || (headerBookId && headerBookId !== state.activeBookName)) return;
     try {
       await state.loadRows([tableId]);
     } catch (error) {
@@ -2171,14 +2179,7 @@ const App: React.FC = () => {
     const schema = state.getSchema(tableId);
     const rows = state.getRows(tableId);
     if (!schema) return;
-    const csv = rowsToCSV(schema, rows);
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${tableId}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadCsv(rowsToCSV(schema, rows), `${tableId}.csv`);
   };
 
   if (showSignIn) {
@@ -2356,14 +2357,18 @@ const App: React.FC = () => {
                   <ImportMenu bookId={headerBookId} tableId={headerViewTableId} />
                 </>
               )}
-              <button
-                className="header-action-btn"
-                onClick={() => exportCSV(headerViewTableId)}
-                title="Export as CSV"
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-                <span className="header-action-label">Export</span>
-              </button>
+              {isCalendarView ? (
+                <button
+                  className="header-action-btn"
+                  onClick={() => void exportTableCsv(headerViewTableId)}
+                  title="Export as CSV"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                  <span className="header-action-label">Export</span>
+                </button>
+              ) : (
+                <GridExportButton key={location.pathname} grid={gridExportRef} tableName={headerViewTableId} />
+              )}
               {canEdit && (
                 <Link
                   className="header-action-btn"
@@ -2394,14 +2399,7 @@ const App: React.FC = () => {
                   <ImportMenu bookId={headerBookId} tableId={headerTableId} />
                 </>
               )}
-              <button
-                className="header-action-btn"
-                onClick={() => exportCSV(headerViewTableId)}
-                title="Export as CSV"
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-                <span className="header-action-label">Export</span>
-              </button>
+              <GridExportButton key={location.pathname} grid={gridExportRef} tableName={headerTableId} />
               {canEdit && RESTORED_TABLE_NAME.test(headerTableId) && (
                 <button
                   className="header-action-btn"
@@ -2453,16 +2451,16 @@ const App: React.FC = () => {
             <Route path="/book/new/settings" element={<BookSettingsPage state={state} createMode={true} />} />
             <Route path="/book/:bookId" element={<SheetRoute state={state}><HomePage state={state} /></SheetRoute>} />
             <Route path="/book/:bookId/table/new" element={<SheetRoute state={state} rows="all"><EditTablePage state={state} /></SheetRoute>} />
-            <Route path="/book/:bookId/table/:tableId" element={<SheetRoute state={state} rows="table"><TableViewPage state={state} /></SheetRoute>} />
+            <Route path="/book/:bookId/table/:tableId" element={<SheetRoute state={state} rows="table"><TableViewPage state={state} gridExportRef={gridExportRef} /></SheetRoute>} />
             <Route path="/book/:bookId/chart/:chartId" element={<SheetRoute state={state}><ChartSheetPage state={state} /></SheetRoute>} />
             <Route path="/book/:bookId/report/:reportId" element={<SheetRoute state={state}><ReportSheetPage state={state} /></SheetRoute>} />
             <Route path="/book/:bookId/settings" element={<BookSettingsPage state={state} />} />
-            <Route path="/book/:bookId/view/:viewId" element={<SheetRoute state={state} rows="view"><ViewSheetPage state={state} /></SheetRoute>} />
+            <Route path="/book/:bookId/view/:viewId" element={<SheetRoute state={state} rows="view"><ViewSheetPage state={state} gridExportRef={gridExportRef} /></SheetRoute>} />
             <Route path="/book/:bookId/table/:tableId/edit" element={<SheetRoute state={state} rows="all"><EditTablePage state={state} /></SheetRoute>} />
             <Route path="/book/:bookId/table/:tableId/import" element={<SheetRoute state={state} rows="all"><ImportPage state={state} /></SheetRoute>} />
             <Route path="/book/:bookId/import" element={<SheetRoute state={state} rows="all"><ImportPage state={state} /></SheetRoute>} />
             <Route path="/table/new" element={<SheetRoute state={state} rows="all"><EditTablePage state={state} /></SheetRoute>} />
-            <Route path="/table/:tableId" element={<SheetRoute state={state} rows="table"><TableViewPage state={state} /></SheetRoute>} />
+            <Route path="/table/:tableId" element={<SheetRoute state={state} rows="table"><TableViewPage state={state} gridExportRef={gridExportRef} /></SheetRoute>} />
             <Route path="/table/:tableId/edit" element={<SheetRoute state={state} rows="all"><EditTablePage state={state} /></SheetRoute>} />
             <Route path="/table/:tableId/import" element={<SheetRoute state={state} rows="all"><ImportPage state={state} /></SheetRoute>} />
             <Route path="/import" element={<SheetRoute state={state} rows="all"><ImportPage state={state} /></SheetRoute>} />
