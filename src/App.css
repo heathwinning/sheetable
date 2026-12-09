@@ -109,6 +109,8 @@ body {
   @apply block px-3 py-2 text-[13px] text-text no-underline rounded-md whitespace-nowrap;
 }
 .header-action-dropdown-item:hover { @apply bg-cell-selected; }
+.grid-export-dropdown .header-action-dropdown-item { @apply w-full text-left cursor-pointer; }
+.grid-export-error { @apply px-3 py-1 text-xs text-danger; }
 
 .header-book-name {
   @apply text-sm no-underline whitespace-nowrap overflow-hidden text-ellipsis max-w-[200px] px-2 py-0.5 rounded;
@@ -373,6 +375,9 @@ body {
 }
 .grid-row-count { white-space: nowrap; }
 .grid-status-spacer { flex: 1; }
+.grid-range-picker { @apply flex items-center justify-end gap-1; }
+.grid-range-picker button:disabled { @apply opacity-50 cursor-not-allowed; }
+.grid-wrapper[data-picking-range] .ag-cell { cursor: crosshair; user-select: none; }
 
 /* ── Selection sum bar (fixed bottom-right) ─────────────────────────────── */
 .selection-sum-bar {
@@ -542,11 +547,6 @@ body {
 .app-dialog-btn-primary:hover { @apply opacity-90; }
 .app-dialog-btn-danger { @apply bg-danger text-white; }
 .app-dialog-btn-danger:hover { @apply opacity-90; }
-.grid-export-dialog {
-  @apply m-auto w-[400px] min-w-0 max-w-[calc(100%-2rem)] overflow-y-auto text-text;
-  max-height: calc(100dvh - 2rem);
-}
-.grid-export-dialog::backdrop { background: rgba(0, 0, 0, 0.4); }
 
 .agenda-filter-dialog {
   @apply m-auto w-[400px] min-w-0 max-w-[calc(100%-2rem)] overflow-y-auto text-text;

@@ -30,7 +30,8 @@ type GridCellPosition = { rowIndex: number; colId: string };
 export type GridExportScope = 'whole' | 'cells' | 'rows';
 
 export interface GridExportHandle {
-  getSelection: () => 'cells' | 'rows' | null;
+  hasSelectedRows: () => boolean;
+  pickRange: (onFinish: (selected: boolean) => void) => () => void;
   getText: (scope: GridExportScope, separator: ',' | '\t') => string | undefined;
 }
 
@@ -181,9 +182,13 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   const [cellStats, setCellStats] = useState<SelectionStats | null>(null);
 
   // ── Select mode ────────────────────────────────────────────────────────────
-  const [selectMode, setSelectMode] = useState(false);
+  const [sumMode, setSumMode] = useState(false);
+  const [exportMode, setExportMode] = useState<'picking' | 'ready' | null>(null);
+  const [hasRange, setHasRange] = useState(false);
+  const finishRangeRef = useRef<((selected: boolean) => void) | null>(null);
+  const selectMode = sumMode || exportMode !== null;
   const selectModeRef = useRef(false);
-  useEffect(() => { selectModeRef.current = selectMode; }, [selectMode]);
+  useLayoutEffect(() => { selectModeRef.current = selectMode; }, [selectMode]);
 
   // Current selection range stored as { minRow, maxRow, minColIdx, maxColIdx }
   const selectionRef = useRef<{ minRow: number; maxRow: number; minColIdx: number; maxColIdx: number } | null>(null);
@@ -195,13 +200,26 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     selectionAnchorRef.current = null;
     if (!selectionRef.current) return;
     selectionRef.current = null;
+    setHasRange(false);
     gridRef.current?.api?.refreshCells({ force: true });
     setCellStats(null);
     onCellSelectionStats?.(null);
   }, [onCellSelectionStats]);
 
   useImperativeHandle(exportRef, () => ({
-    getSelection: () => selectionRef.current ? 'cells' : selectedRowIds.size > 0 ? 'rows' : null,
+    hasSelectedRows: () => selectedRowIds.size > 0,
+    pickRange: (onFinish) => {
+      clearCellSelection();
+      setSumMode(false);
+      finishRangeRef.current = onFinish;
+      setExportMode('picking');
+      gridWrapperRef.current?.focus({ preventScroll: true });
+      return () => {
+        finishRangeRef.current = null;
+        clearCellSelection();
+        setExportMode(null);
+      };
+    },
     getText: (scope, separator) => {
       const api = gridRef.current?.api;
       if (!api) return;
@@ -225,7 +243,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
       });
       return hasRows ? data : undefined;
     },
-  }), [selectedRowIds.size]);
+  }), [clearCellSelection, selectedRowIds.size]);
 
   // Highlight / un-highlight the cell being edited (AG Grid doesn't highlight
   // cells that use popup editors).
@@ -1075,11 +1093,11 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     const el = gridWrapperRef.current;
     if (!el) return;
 
-    let downX = 0;
-    let downY = 0;
+    let pointerStart: { x: number; y: number } | null = null;
 
     const getCellAt = (x: number, y: number): GridCellPosition | null => {
       let node = document.elementFromPoint(x, y) as HTMLElement | null;
+      if (!el.contains(node)) return null;
       while (node && !node.classList.contains('ag-cell')) node = node.parentElement;
       if (!node) return null;
       const colId = node.getAttribute('col-id');
@@ -1089,6 +1107,8 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
       if (row.classList.contains('ag-row-pinned')) return null;
       const rowIndex = parseInt(row.getAttribute('row-index') ?? '', 10);
       if (isNaN(rowIndex) || rowIndex < 0) return null;
+      const data = gridRef.current?.api.getDisplayedRowAtIndex(rowIndex)?.data;
+      if (!data || isDraftRowId(data[INTERNAL_ROW_ID])) return null;
       return { rowIndex, colId };
     };
 
@@ -1105,7 +1125,9 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
         minColIdx: Math.min(fromColIdx, toColIdx),
         maxColIdx: Math.max(fromColIdx, toColIdx),
       };
+      setHasRange(true);
       api.refreshCells({ force: true });
+      if (finishRangeRef.current) return;
       const sel = selectionRef.current;
       const nums: number[] = [];
       for (let r = sel.minRow; r <= sel.maxRow; r++) {
@@ -1141,17 +1163,25 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     };
 
     const onPointerDown = (e: PointerEvent) => {
-      if (!selectModeRef.current || !e.isPrimary) return;
-      downX = e.clientX;
-      downY = e.clientY;
+      if (!selectModeRef.current || !e.isPrimary || e.button !== 0) return;
+      pointerStart = { x: e.clientX, y: e.clientY };
     };
 
     const onPointerUp = (e: PointerEvent) => {
-      if (!selectModeRef.current || !e.isPrimary) return;
-      // Only act on taps — ignore scrolls (movement > 8px)
-      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 8) return;
-
+      if (!selectModeRef.current || !e.isPrimary || e.button !== 0 || !pointerStart) return;
+      const { x, y } = pointerStart;
+      pointerStart = null;
       const cell = getCellAt(e.clientX, e.clientY);
+      if (Math.hypot(e.clientX - x, e.clientY - y) > 8) {
+        // Mouse drag can select a range. Touch movement scrolls the grid.
+        if (!finishRangeRef.current || e.pointerType !== 'mouse' || !cell) return;
+        const start = getCellAt(x, y);
+        if (start && colOrderRef.current.includes(start.colId) && colOrderRef.current.includes(cell.colId)) {
+          selectionAnchorRef.current = start;
+          applyRange(start, cell);
+        }
+        return;
+      }
       if (!cell) {
         clearCellSelection();
         return;
@@ -1163,7 +1193,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
         // No anchor yet: set anchor and highlight single cell
         selectionAnchorRef.current = cell;
         applyRange(cell, cell);
-      } else if (isCellInSelection(cell)) {
+      } else if (!finishRangeRef.current && isCellInSelection(cell)) {
         // Tapped inside existing selection → clear
         clearCellSelection();
       } else {
@@ -1172,11 +1202,14 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
       }
     };
 
+    const onPointerCancel = () => { pointerStart = null; };
     el.addEventListener('pointerdown', onPointerDown);
     el.addEventListener('pointerup', onPointerUp);
+    el.addEventListener('pointercancel', onPointerCancel);
     return () => {
       el.removeEventListener('pointerdown', onPointerDown);
       el.removeEventListener('pointerup', onPointerUp);
+      el.removeEventListener('pointercancel', onPointerCancel);
     };
   }, [clearCellSelection, onCellSelectionStats]);
 
@@ -1238,22 +1271,39 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
           {rows.length} row{rows.length !== 1 ? 's' : ''}{displayedRowCount !== null ? ` (${displayedRowCount} shown)` : ''}
         </span>
         <span className="grid-status-spacer" />
-        <button
-          className={`btn-ghost btn-sm grid-sum-mode-btn${selectMode ? ' active' : ''}`}
-          aria-pressed={selectMode}
-          title={selectMode ? 'Clear cell selection' : 'Tap two corners to sum or export cells'}
-          onClick={() => {
-            if (selectMode) clearCellSelection();
-            setSelectMode(!selectMode);
-          }}
-        >
-          Σ {selectMode ? 'Summing' : 'Sum'}
-        </button>
+        {exportMode === 'picking' ? (
+          <div className="grid-range-picker">
+            <span role="status">Click two corners or drag to select cells.</span>
+            <button type="button" className="btn-ghost btn-sm" onClick={() => finishRangeRef.current?.(false)}>Cancel</button>
+            <button type="button" className="btn-primary btn-sm" disabled={!hasRange} onClick={() => {
+              setExportMode('ready');
+              finishRangeRef.current?.(true);
+            }}>Done</button>
+          </div>
+        ) : (
+          <button
+            className={`btn-ghost btn-sm grid-sum-mode-btn${sumMode ? ' active' : ''}`}
+            aria-pressed={sumMode}
+            disabled={exportMode !== null}
+            title={sumMode ? 'Clear cell selection' : 'Tap two corners to sum cells'}
+            onClick={() => {
+              if (sumMode) clearCellSelection();
+              setSumMode(!sumMode);
+            }}
+          >
+            Σ {sumMode ? 'Summing' : 'Sum'}
+          </button>
+        )}
       </div>
       <div
         className={`grid-wrapper${showBottomDraftSpacer ? ' grid-wrapper--bottom-draft-spacer' : ''}`}
         ref={gridWrapperRef}
+        tabIndex={-1}
+        data-picking-range={exportMode === 'picking' || undefined}
         style={{ flex: 1, minHeight: 0, zoom, touchAction: 'pan-x pan-y' }}
+        onClickCapture={event => {
+          if (exportMode && (event.target as Element).closest('.ag-cell[col-id]')) event.stopPropagation();
+        }}
       >
         <AgGridReact
           ref={gridRef}
