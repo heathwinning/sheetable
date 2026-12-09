@@ -1,5 +1,7 @@
 import type { SheetOrderEntry, SheetType } from '../shared/reportTypes';
 import React, { useState, useEffect, useRef, useMemo, useCallback, lazy, Suspense } from 'react';
+import { createPortal } from 'react-dom';
+import { autoUpdate, flip, hide, offset, shift, size, useFloating } from '@floating-ui/react-dom';
 import { Routes, Route, useNavigate, useParams, Link, useLocation, Navigate, useSearchParams, matchPath } from 'react-router-dom';
 import { AgGridReact } from 'ag-grid-react';
 import { AllCommunityModule, themeQuartz } from 'ag-grid-community';
@@ -60,31 +62,44 @@ const SheetRoute: React.FC<{
 // --- Add Sheet Menu (dropdown for "+ Spreadsheet" / "+ Chart") ---
 const AddSheetMenu: React.FC<{ state: UseAppStateReturn; bookId?: string; onOpenReorderTabs?: () => void }> = ({ state, bookId, onOpenReorderTabs }) => {
   const [open, setOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const btnRef = useRef<HTMLButtonElement>(null);
+  const {
+    refs: { setReference, setFloating },
+    elements: { reference, floating },
+    floatingStyles,
+    isPositioned,
+    middlewareData,
+  } = useFloating({
+    open,
+    strategy: 'fixed',
+    placement: 'bottom-start',
+    whileElementsMounted: autoUpdate,
+    middleware: [
+      offset(2),
+      flip({ padding: 4 }),
+      shift({ padding: 4 }),
+      size({
+        padding: 4,
+        apply({ availableHeight, elements }) {
+          elements.floating.style.maxHeight = `${Math.max(0, availableHeight)}px`;
+        },
+      }),
+      hide(),
+    ],
+  });
   const navigate = useNavigate();
   const promptInput = usePromptInput();
-  const [pos, setPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
 
   useEffect(() => {
     if (!open) return;
     const handler = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node) &&
-          btnRef.current && !btnRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (!floating?.contains(target) && !(reference instanceof Element && reference.contains(target))) {
         setOpen(false);
       }
     };
     document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
-  }, [open]);
-
-  const toggle = () => {
-    if (!open && btnRef.current) {
-      const rect = btnRef.current.getBoundingClientRect();
-      setPos({ top: rect.bottom + 2, left: rect.left });
-    }
-    setOpen(o => !o);
-  };
+  }, [open, floating, reference]);
 
   const addChart = async () => {
     setOpen(false);
@@ -147,17 +162,20 @@ const AddSheetMenu: React.FC<{ state: UseAppStateReturn; bookId?: string; onOpen
 
   return (
     <>
-      <button ref={btnRef} className="table-tab add-tab" onClick={toggle} title="Add sheet" aria-label="Add sheet">
+      <button ref={setReference} className="table-tab add-tab" onClick={() => setOpen(o => !o)} title="Add sheet" aria-label="Add sheet" aria-expanded={open}>
         +
       </button>
-      {open && (
+      {open && createPortal(
         <div
           className="add-sheet-dropdown"
-          ref={menuRef}
-          style={{ top: pos.top, left: pos.left }}
+          ref={setFloating}
+          style={{
+            ...floatingStyles,
+            visibility: isPositioned && !middlewareData.hide?.referenceHidden ? 'visible' : 'hidden',
+          }}
           onClick={() => setOpen(false)}
         >
-          <Link className="add-sheet-option" to={withBook(bookId, '/table/new')} onClick={() => setOpen(false)}>
+          <Link className="add-sheet-option" to={withBook(bookId, '/table/new')}>
             Spreadsheet
           </Link>
           <button className="add-sheet-option" onClick={addChart}>
@@ -179,7 +197,8 @@ const AddSheetMenu: React.FC<{ state: UseAppStateReturn; bookId?: string; onOpen
             Reorder tabs
           </button>
 
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   );

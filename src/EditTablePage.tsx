@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { createPortal } from 'react-dom';
+import { autoUpdate, flip, hide, shift, size, useFloating } from '@floating-ui/react-dom';
 import { useNavigate, useParams, useLocation } from 'react-router-dom';
-import Select from 'react-select';
+import Select from './Select';
 import { dialogSelectStyles } from './selectStyles';
 import { DATE_FORMATS } from './dateFormatsList';
 import type { ColumnDef, ColumnType, ListItemType, Row, TableSchema } from './types';
@@ -38,7 +40,7 @@ function TypeCellEditor({ value, onValueChange, stopEditing, data, onSameType }:
         borderRadius: 4,
         boxShadow: '0 4px 16px rgba(0,0,0,0.10)',
         overflow: 'auto',
-        maxHeight: 240,
+        maxHeight: 'min(240px, calc(100dvh - 8px))',
         minWidth: 120,
         outline: 'none',
       }}
@@ -217,9 +219,36 @@ const ExprInput: React.FC<{
   style?: React.CSSProperties;
   className?: string;
 }> = ({ value, columns, onChange, placeholder, style, className }) => {
-  const inputRef = React.useRef<HTMLInputElement>(null);
   const [dropdownItems, setDropdownItems] = React.useState<{ id: string; label: string }[]>([]);
   const [braceStart, setBraceStart] = React.useState(-1);
+  const open = dropdownItems.length > 0;
+  const {
+    elements: { reference },
+    refs: { setReference, setFloating },
+    floatingStyles,
+    isPositioned,
+    middlewareData,
+  } = useFloating<HTMLInputElement>({
+    open,
+    placement: 'bottom-start',
+    strategy: 'fixed',
+    whileElementsMounted: autoUpdate,
+    middleware: [
+      flip({ padding: 8 }),
+      shift({ padding: 8 }),
+      size({
+        padding: 8,
+        apply({ availableHeight, availableWidth, elements }) {
+          Object.assign(elements.floating.style, {
+            maxHeight: `${Math.max(0, Math.min(160, availableHeight))}px`,
+            maxWidth: `${Math.max(0, availableWidth)}px`,
+            minWidth: `${Math.max(0, Math.min(180, availableWidth))}px`,
+          });
+        },
+      }),
+      hide(),
+    ],
+  });
 
   const closeDropdown = () => { setDropdownItems([]); setBraceStart(-1); };
 
@@ -244,7 +273,7 @@ const ExprInput: React.FC<{
   };
 
   const insertColumn = (colId: string) => {
-    const el = inputRef.current;
+    const el = reference;
     if (!el) return;
     const cursor = el.selectionStart ?? value.length;
     const before = value.slice(0, braceStart);
@@ -259,7 +288,7 @@ const ExprInput: React.FC<{
   return (
     <div style={{ position: 'relative', flex: 1 }}>
       <input
-        ref={inputRef}
+        ref={setReference}
         className={className}
         style={style}
         value={value}
@@ -268,12 +297,14 @@ const ExprInput: React.FC<{
         onBlur={() => setTimeout(closeDropdown, 150)}
         onKeyDown={e => { if (e.key === 'Escape') closeDropdown(); }}
       />
-      {dropdownItems.length > 0 && (
-        <div style={{
-          position: 'absolute', top: '100%', left: 0, zIndex: 200,
+      {open && createPortal(
+        <div ref={setFloating} style={{
+          ...floatingStyles,
+          visibility: isPositioned && !middlewareData.hide?.referenceHidden ? 'visible' : 'hidden',
+          zIndex: 2001, width: 'max-content', overflowWrap: 'anywhere',
           background: 'var(--color-surface)', border: '1px solid var(--color-border)',
           borderRadius: 4, boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
-          maxHeight: 160, overflowY: 'auto', minWidth: 180,
+          overflowY: 'auto',
         }}>
           {dropdownItems.map(col => (
             <div
@@ -285,7 +316,8 @@ const ExprInput: React.FC<{
               {col.label !== col.id && <span style={{ color: 'var(--color-text-muted)', fontSize: 11 }}>{col.label}</span>}
             </div>
           ))}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );
@@ -548,6 +580,7 @@ export const EditTablePage: React.FC<EditTablePageProps> = ({ state }) => {
       flex: 1,
       minWidth: 120,
       cellEditor: TypeCellEditor,
+      cellEditorPopupPosition: 'under',
       cellEditorParams: {
         onSameType: (idx: number) => {
           const type = columns[idx]?.type;
@@ -1383,7 +1416,6 @@ export const EditTablePage: React.FC<EditTablePageProps> = ({ state }) => {
               options={[{ value: 'bottom', label: 'Bottom' }, { value: 'top', label: 'Top' }]}
               styles={selectStyles}
               isSearchable={false}
-              menuPlacement="auto"
             />
           </div>
         </div>
@@ -1402,6 +1434,7 @@ export const EditTablePage: React.FC<EditTablePageProps> = ({ state }) => {
               domLayout="autoHeight"
               singleClickEdit={true}
               stopEditingWhenCellsLoseFocus={true}
+              popupParent={document.body}
               getRowId={(params) => String(params.data._idx)}
               onRowDragEnd={onColumnRowDragEnd}
               rowDragManaged={true}
@@ -1620,7 +1653,6 @@ const RefConfigDialog: React.FC<{
               placeholder="Select table..."
               styles={refDialogSelectStyles}
               isClearable
-              menuPlacement="auto"
             />
           </div>
           {col.refTable && (
@@ -1637,7 +1669,6 @@ const RefConfigDialog: React.FC<{
                   options={columnPaths.map(cp => ({ value: cp.path, label: cp.label }))}
                   styles={refDialogSelectStyles}
                   placeholder="Select columns to display..."
-                  menuPlacement="auto"
                 />
               </div>
               <div>
@@ -1652,7 +1683,6 @@ const RefConfigDialog: React.FC<{
                   options={columnPaths.map(cp => ({ value: cp.path, label: cp.label }))}
                   styles={refDialogSelectStyles}
                   placeholder="Select columns to search..."
-                  menuPlacement="auto"
                 />
               </div>
             </>
@@ -1870,7 +1900,6 @@ const MigrationsToolsDialog: React.FC<{
                 onChange={opts => setNormalizeCols(opts.map(o => o.value))}
                 styles={refDialogSelectStyles}
                 placeholder="Select columns to trim…"
-                menuPlacement="auto"
               />
               <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                 <button
@@ -1905,7 +1934,6 @@ const MigrationsToolsDialog: React.FC<{
                   onChange={opt => { setRefTable(opt?.value ?? ''); setPairs([]); }}
                   styles={refDialogSelectStyles}
                   isClearable
-                  menuPlacement="auto"
                 />
               </div>
               <div>
@@ -1919,7 +1947,6 @@ const MigrationsToolsDialog: React.FC<{
                         onChange={opt => setPairs(prev => prev.map((p, j) => j === i ? { ...p, sourceColumn: opt?.value ?? '' } : p))}
                         styles={refDialogSelectStyles}
                         placeholder="Source column"
-                        menuPlacement="auto"
                       />
                       <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>→</span>
                       <Select
@@ -1928,7 +1955,6 @@ const MigrationsToolsDialog: React.FC<{
                         onChange={opt => setPairs(prev => prev.map((p, j) => j === i ? { ...p, refColumn: opt?.value ?? '' } : p))}
                         styles={refDialogSelectStyles}
                         placeholder="Ref column"
-                        menuPlacement="auto"
                       />
                       <button
                         className="app-dialog-btn app-dialog-btn-secondary"
@@ -2020,7 +2046,6 @@ const MigrationsToolsDialog: React.FC<{
                   styles={refDialogSelectStyles}
                   placeholder="Select canonical record…"
                   isClearable
-                  menuPlacement="auto"
                 />
               </div>
               <div>
@@ -2032,7 +2057,6 @@ const MigrationsToolsDialog: React.FC<{
                   onChange={opts => setMergeTargets(Array.from(opts as readonly { value: string }[]).map(o => o.value))}
                   styles={refDialogSelectStyles}
                   placeholder="Select records to merge…"
-                  menuPlacement="auto"
                 />
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
@@ -2108,7 +2132,6 @@ const MigrationPreviewDialog: React.FC<{
               onChange={opt => onDateFormatChange?.(opt?.value ?? '')}
               styles={selectStyles}
               placeholder="Choose date format..."
-              menuPlacement="auto"
               isClearable={false}
             />
           </div>
@@ -2246,7 +2269,6 @@ const ExtractPreviewDialog: React.FC<{
               options={columnOptions}
               styles={refDialogSelectStyles}
               placeholder="Select columns..."
-              menuPlacement="auto"
             />
           </div>
 
@@ -2404,8 +2426,6 @@ const ListTypeDialog: React.FC<{
               options={listItemTypeOptions}
               value={listItemTypeOptions.find(o => o.value === listOf) ?? listItemTypeOptions[0]}
               onChange={(opt) => { if (opt) setListOf(opt.value); }}
-              menuPortalTarget={document.body}
-              menuPosition="fixed"
             />
           </div>
           {listOf === 'reference' && (
@@ -2422,8 +2442,6 @@ const ListTypeDialog: React.FC<{
                     setRefSearchColumns([]);
                   }}
                   placeholder="Select table..."
-                  menuPortalTarget={document.body}
-                  menuPosition="fixed"
                 />
               </div>
               {refTable && (
@@ -2437,8 +2455,6 @@ const ListTypeDialog: React.FC<{
                       value={refDisplayColumns.map(cn => ({ value: cn, label: pathLabelMap.get(cn) ?? cn }))}
                       onChange={(opts) => setRefDisplayColumns(opts.map(o => o.value))}
                       placeholder="Select columns to display..."
-                      menuPortalTarget={document.body}
-                      menuPosition="fixed"
                     />
                   </div>
                   <div>
@@ -2450,8 +2466,6 @@ const ListTypeDialog: React.FC<{
                       value={refSearchColumns.map(cn => ({ value: cn, label: pathLabelMap.get(cn) ?? cn }))}
                       onChange={(opts) => setRefSearchColumns(opts.map(o => o.value))}
                       placeholder="Select columns to search..."
-                      menuPortalTarget={document.body}
-                      menuPosition="fixed"
                     />
                   </div>
                 </>

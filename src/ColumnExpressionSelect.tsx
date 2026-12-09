@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import Select, { type SelectInstance } from 'react-select';
+import type { SelectInstance } from 'react-select';
+import Select from './Select';
 import { dialogSelectStyles } from './selectStyles';
 import { formatColumnExpression, getColumnTransformations, parseColumnExpression } from './columnExpressions';
 import type { ColumnPath } from './columnExpressions';
@@ -75,16 +76,11 @@ function TransformationModal({ column, initialFeature, onApply, onClose }: {
             inputId={selectId}
             aria-label={`Transformation for ${column.label}`}
             aria-describedby={description ? descriptionId : undefined}
-            styles={{
-              ...dialogSelectStyles,
-              menuPortal: base => ({ ...base, zIndex: 10001 }),
-            }}
+            styles={dialogSelectStyles}
             value={transformationOptions.find(option => option.value === feature) ?? transformationOptions[0]}
             options={transformationOptions}
             onChange={option => setFeature(option?.value ?? '')}
             isSearchable={false}
-            menuPortalTarget={document.body}
-            menuPlacement="auto"
           />
           {description && <p id={descriptionId} style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>{description}</p>}
         </div>
@@ -143,8 +139,6 @@ export function ColumnExpressionSelect({ columns, value, onChange, label, placeh
         placeholder={placeholder}
         isClearable
         hideSelectedOptions={false}
-        menuPortalTarget={document.body}
-        menuPlacement="auto"
       />
       {pending && (
         <TransformationModal

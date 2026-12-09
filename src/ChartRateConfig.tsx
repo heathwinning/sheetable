@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type KeyboardEvent } from 'react';
-import Select from 'react-select';
+import Select from './Select';
 import { dialogSelectStyles } from './selectStyles';
 import { RATE_TIME_UNITS, type RateXAxisKind } from './chartData';
 import type { AggregateFunc, ChartConfig, ChartRateSmoothing, ChartRateTimeUnit } from './types';
@@ -59,9 +59,6 @@ export function ChartRateConfig({
     styles: dialogSelectStyles,
     isSearchable: false,
     tabSelectsValue: false,
-    menuPortalTarget: dialog,
-    menuPosition: 'fixed',
-    menuPlacement: 'auto',
     onMenuOpen: () => setMenuOpen(true),
     onMenuClose: () => setMenuOpen(false),
     onKeyDown: (event: KeyboardEvent) => {

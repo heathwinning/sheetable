@@ -52,22 +52,30 @@ export default function RefCellEditor(props: RefCellEditorProps) {
     if (!el) return;
     const rect = el.getBoundingClientRect();
     const vv = window.visualViewport;
+    const viewportPadding = 8;
     const viewTop = vv?.offsetTop ?? 0;
     const viewBottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
+    const viewLeft = vv?.offsetLeft ?? 0;
+    const viewWidth = vv?.width ?? document.documentElement.clientWidth;
+    const horizontalPadding = Math.min(viewportPadding, viewWidth / 2);
+    const rightEdge = viewLeft + viewWidth - horizontalPadding;
+    const minWidth = Math.min(Math.max(rect.width, 200), viewWidth - 2 * horizontalPadding);
+    const left = Math.max(viewLeft + horizontalPadding, Math.min(rect.left, rightEdge - minWidth));
     const maxDropdownH = 240; // matches .ref-editor-list max-h-60
     const belowRoom = viewBottom - rect.bottom;
     const aboveRoom = rect.top - viewTop;
     const showAbove = belowRoom < maxDropdownH + 16 && aboveRoom > belowRoom;
-    const availableHeight = Math.max(0, (showAbove ? aboveRoom : belowRoom) - 8);
+    const availableHeight = Math.max(0, (showAbove ? aboveRoom : belowRoom) - viewportPadding);
     const maxHeight = Math.min(maxDropdownH, availableHeight);
     const dropdownHeight = Math.min(maxHeight, listRef.current?.scrollHeight ?? maxHeight);
 
     setDropdownAbove(showAbove);
     setDropdownStyle({
       position: 'fixed',
-      left: rect.left,
+      left,
       top: showAbove ? rect.top - dropdownHeight : rect.bottom,
-      minWidth: Math.max(rect.width, 200),
+      minWidth,
+      maxWidth: rightEdge - left,
       maxHeight,
       zIndex: 9999,
     });

@@ -24,7 +24,6 @@ export const dialogSelectStyles = {
     boxShadow: '0 4px 16px rgba(0,0,0,0.10)',
     zIndex: 9999,
   }),
-  menuPortal: (base: Base) => ({ ...base, zIndex: 9999 }),
   option: (base: Base, state: { isSelected: boolean; isFocused: boolean; isDisabled?: boolean }) => ({
     ...base,
     background: state.isSelected
@@ -78,7 +77,6 @@ export const gridCellSelectStyles = {
     boxShadow: '0 4px 16px rgba(0,0,0,0.10)',
     zIndex: 9999,
   }),
-  menuPortal: (base: Base) => ({ ...base, zIndex: 9999 }),
   option: (base: Base, state: { isSelected: boolean; isFocused: boolean }) => ({
     ...base,
     background: state.isSelected

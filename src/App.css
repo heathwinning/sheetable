@@ -1098,12 +1098,9 @@ body {
 
 /* ── Popover menu — small anchored dropdown ── */
 .date-popover-menu {
-  position: absolute;
-  top: calc(100% + 2px);
-  left: 0;
-  z-index: 100;
-  background: var(--rdp-bg);
-  border: 1px solid var(--rdp-border);
+  z-index: 9999;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: 6px;
   box-shadow: 0 4px 16px rgba(0,0,0,0.12);
   max-height: 220px;
@@ -1119,20 +1116,20 @@ body {
   text-align: left;
   padding: 5px 12px;
   font-size: 0.8rem;
-  color: var(--rdp-text);
+  color: var(--color-text);
   cursor: pointer;
   font-family: inherit;
   white-space: nowrap;
 }
-.date-popover-option:hover { background: var(--rdp-day-hover); }
+.date-popover-option:hover { background: var(--color-cell-selected); }
 .date-popover-option--active {
-  background: var(--rdp-primary);
-  color: var(--rdp-primary-text);
+  background: var(--color-primary);
+  color: #fff;
   font-weight: 600;
 }
 .date-popover-option--active:hover {
   background: var(--color-primary-hover);
-  color: var(--rdp-primary-text);
+  color: #fff;
 }
 
 /* ── Day names row ── */
@@ -1340,7 +1337,8 @@ body {
    ============================================================ */
 .add-sheet-menu-wrapper { @apply relative; }
 .add-sheet-dropdown {
-  @apply fixed z-50 bg-surface border border-border rounded-md shadow-lg min-w-[160px] py-1;
+  @apply fixed z-50 bg-surface border border-border rounded-md shadow-lg py-1 overflow-y-auto;
+  width: min(160px, calc(100vw - 8px));
 }
 .add-sheet-option {
   @apply flex items-center gap-2 w-full py-2 px-3.5 bg-transparent border-none

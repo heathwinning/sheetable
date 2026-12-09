@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
+import { autoUpdate, flip, hide, offset, shift, size, useFloating } from '@floating-ui/react-dom';
 import type { CustomCellEditorProps } from 'ag-grid-react';
 import DatePicker from 'react-datepicker';
 import type { ReactDatePickerCustomHeaderProps } from 'react-datepicker';
@@ -40,29 +41,63 @@ function PopoverSelect({
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const {
+    refs: { setReference, setFloating },
+    elements: { floating },
+    floatingStyles,
+    isPositioned,
+    middlewareData,
+  } = useFloating({
+    open,
+    strategy: 'fixed',
+    placement: 'bottom-start',
+    whileElementsMounted: autoUpdate,
+    middleware: [
+      offset(2),
+      flip({ padding: 4 }),
+      shift({ padding: 4 }),
+      size({
+        padding: 4,
+        apply({ availableHeight, elements }) {
+          elements.floating.style.maxHeight = `${Math.max(0, Math.min(220, availableHeight))}px`;
+        },
+      }),
+      hide(),
+    ],
+  });
 
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+      const target = e.target as Node;
+      if (!ref.current?.contains(target) && !floating?.contains(target)) setOpen(false);
     };
     document.addEventListener('mousedown', onDown);
     return () => document.removeEventListener('mousedown', onDown);
-  }, [open]);
+  }, [open, floating]);
 
   const activeLabel = options.find(o => o.value === value)?.label ?? value;
 
   return (
-    <div ref={ref} style={{ position: 'relative', display: 'inline-flex' }}>
+    <div ref={ref} style={{ display: 'inline-flex' }}>
       <button
+        ref={setReference}
         type="button"
+        aria-expanded={open}
         className={`date-popover-trigger ${className ?? ''}`}
         onClick={() => setOpen(o => !o)}
       >
         {activeLabel}
       </button>
-      {open && (
-        <div className="date-popover-menu">
+      {open && createPortal(
+        <div
+          ref={setFloating}
+          className="date-popover-menu ag-custom-component-popup"
+          style={{
+            ...floatingStyles,
+            visibility: !isPositioned || middlewareData.hide?.referenceHidden ? 'hidden' : undefined,
+          }}
+        >
           {options.map(opt => (
             <button
               key={opt.value}
@@ -73,7 +108,8 @@ function PopoverSelect({
               {opt.label}
             </button>
           ))}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

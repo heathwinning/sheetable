@@ -1,6 +1,6 @@
 import { useCallback, useId, useRef, useState } from 'react';
 import type { FC } from 'react';
-import Select from 'react-select';
+import Select from './Select';
 import { formatChartRateSpan, getChartRollingWindow, getChartYTransform, getRateXAxisKind, hasChartAxes } from './chartData';
 import { getChartRangeKind, getSavedChartFilters } from './chartFilters';
 import { ChartRateConfig, type ChartRateMode } from './ChartRateConfig';
@@ -123,8 +123,6 @@ const DimConfigGrid: FC<{
             value={DIM_SORT_OPTIONS.find(option => option.value === (sorts[index] ?? 'none'))}
             options={DIM_SORT_OPTIONS}
             onChange={option => onChange(dims, dims.map((_, position) => position === index ? (option?.value ?? 'none') as 'asc' | 'desc' | 'none' : sorts[position] ?? 'none'))}
-            menuPortalTarget={document.body}
-            menuPlacement="auto"
           />
         </div>
         <button
@@ -263,8 +261,6 @@ export const ChartConfigModal: FC<{
                   const type = (opt?.value ?? 'bar') as ChartType;
                   if (!(isLegacyStacked && type === 'area')) set('type', type);
                 }}
-                menuPortalTarget={document.body}
-                menuPlacement="auto"
               />
             </div>
             <div className="chart-config-field">
@@ -276,8 +272,6 @@ export const ChartConfigModal: FC<{
                 value={draft.table ? { value: draft.table, label: draft.table } : null}
                 options={tableIds.map(table => ({ value: table, label: table }))}
                 onChange={opt => setDraft(d => ({ ...d, table: opt?.value ?? '', xColumn: '', yColumn: '', groupBy: undefined, tableRows: [], tableColumns: [], tableRowDimSort: [], tableColDimSort: [], filters: [], filterColumn: undefined }))}
-                menuPortalTarget={document.body}
-                menuPlacement="auto"
               />
             </div>
           </div>
@@ -313,8 +307,6 @@ export const ChartConfigModal: FC<{
                   value={TOTAL_POSITION_OPTIONS.find(o => o.value === (draft.tableTotalPosition ?? 'end')) ?? null}
                   options={TOTAL_POSITION_OPTIONS}
                   onChange={opt => set('tableTotalPosition', (opt?.value ?? 'end') as 'start' | 'end')}
-                  menuPortalTarget={document.body}
-                  menuPlacement="auto"
                 />
               </div>
             </section>
@@ -380,8 +372,6 @@ export const ChartConfigModal: FC<{
                       }),
                     }));
                   }}
-                  menuPortalTarget={document.body}
-                  menuPlacement="auto"
                 />
               </div>
               {needsYCol && (
@@ -504,8 +494,6 @@ export const ChartConfigModal: FC<{
                       value={FILTER_TYPE_OPTIONS.find(option => option.value ===
                         (f.type === 'range' && !getChartRangeKind(f.column, allPaths) ? 'multi' : f.type ?? 'multi'))}
                       onChange={option => { if (option) changeFilter(i, { type: option.value }); }}
-                      menuPortalTarget={document.body}
-                      menuPlacement="auto"
                     />
                   </div>
                 </div>

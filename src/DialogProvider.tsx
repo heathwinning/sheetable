@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useCallback, useRef } from 'react';
-import Select from 'react-select';
+import Select from './Select';
 import { dialogSelectStyles } from './selectStyles';
 
 interface DialogButton {
@@ -145,7 +145,6 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   value={dialog.selectOptions.find(o => o.value === selectValue) ?? null}
                   options={dialog.selectOptions}
                   onChange={opt => setSelectValue(opt?.value ?? '')}
-                  menuPlacement="auto"
                 />
               </div>
             )}

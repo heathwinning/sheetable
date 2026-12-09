@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useCallback } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import Select from 'react-select';
+import Select from './Select';
 import { dialogSelectStyles, gridCellSelectStyles } from './selectStyles';
 import type { UseAppStateReturn } from './useAppState';
 import type { ColumnDef, ColumnType, Row, TableSchema } from './types';
@@ -573,8 +573,6 @@ export const ImportPage: React.FC<ImportPageProps> = ({ state }) => {
                 updateNewTableColumn(params.data._idx, { type: opt?.value ?? 'text' }),
               styles: gridSelectStyles,
               isClearable: false,
-              menuPortalTarget: document.body,
-              menuPosition: 'fixed',
             }),
           ),
           isRef && React.createElement('span', {
@@ -603,8 +601,6 @@ export const ImportPage: React.FC<ImportPageProps> = ({ state }) => {
               updateNewTableColumn(params.data._idx, { dateFormat: opt?.value ?? 'yyyy-mm-dd' }),
             styles: gridSelectStyles,
             isClearable: false,
-            menuPortalTarget: document.body,
-            menuPosition: 'fixed',
           }),
         );
       },
@@ -1293,7 +1289,6 @@ export const ImportPage: React.FC<ImportPageProps> = ({ state }) => {
                             styles={selectStyles}
                             isClearable={false}
                             placeholder="Skip"
-                            menuPortalTarget={document.body}
                           />
                         </span>
                         <span className="import-mapping-cell import-mapping-cell-wide import-mapping-cell-options">
@@ -1306,7 +1301,6 @@ export const ImportPage: React.FC<ImportPageProps> = ({ state }) => {
                               onChange={(opt) => updateMapping(i, { dateFormat: opt?.value ?? 'yyyy-mm-dd' })}
                               styles={selectStyles}
                               isClearable={false}
-                              menuPortalTarget={document.body}
                             />
                           )}
                           {isRef && targetCol.refTable && (
@@ -1331,7 +1325,6 @@ export const ImportPage: React.FC<ImportPageProps> = ({ state }) => {
                                         }}
                                         styles={selectStyles}
                                         placeholder="Source column"
-                                        menuPortalTarget={document.body}
                                       />
                                       <span className="import-ref-pair-arrow">→</span>
                                       <Select
@@ -1344,7 +1337,6 @@ export const ImportPage: React.FC<ImportPageProps> = ({ state }) => {
                                         }}
                                         styles={selectStyles}
                                         placeholder="Ref column"
-                                        menuPortalTarget={document.body}
                                       />
                                       <button
                                         className="import-ref-pair-remove"
@@ -1518,7 +1510,6 @@ const ImportRefConfigDialog: React.FC<ImportRefConfigDialogProps> = ({
             onChange={(opt) => onUpdate(colIndex, { refTable: opt?.value ?? '' })}
             styles={dialogSelectStyles}
             isClearable={false}
-            menuPortalTarget={document.body}
           />
         </div>
         {col.refTable && (
@@ -1538,7 +1529,6 @@ const ImportRefConfigDialog: React.FC<ImportRefConfigDialogProps> = ({
                       }}
                       styles={dialogSelectStyles}
                       placeholder="Source column"
-                      menuPortalTarget={document.body}
                     />
                   </div>
                   <span>→</span>
@@ -1553,7 +1543,6 @@ const ImportRefConfigDialog: React.FC<ImportRefConfigDialogProps> = ({
                       }}
                       styles={dialogSelectStyles}
                       placeholder="Ref column"
-                      menuPortalTarget={document.body}
                     />
                   </div>
                   <button

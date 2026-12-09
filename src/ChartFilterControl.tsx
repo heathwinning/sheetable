@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import Select from 'react-select';
+import Select from './Select';
 import { chartRangeBounds } from './chartFilters';
 import type { ChartFilter, ChartFilterValue, ChartRange, ChartRangeKind } from './chartFilters';
 import { dialogSelectStyles } from './selectStyles';
@@ -27,8 +27,6 @@ export function ChartFilterControl({ filter, value, options, onChange }: {
           : 'value' in selection ? [selection.value] : selection.map(option => option.value) })}
         placeholder={filter.label}
         isClearable
-        menuPortalTarget={document.body}
-        menuPlacement="auto"
       />
     );
   }
