@@ -497,6 +497,7 @@ const TableViewPage: React.FC<{ state: UseAppStateReturn; gridExportRef: React.R
               onEdit={(rowIndex, columnName, newValue) =>
                 state.applyEdit(tableId, rowIndex, columnName, newValue)
               }
+              onPaste={edits => state.applyPaste(tableId, edits)}
               onInsert={(row) => state.insertRow(tableId, row)}
               onDeleteRow={(rowIndex) => state.deleteRow(tableId, rowIndex)}
               onDeleteRows={(rowIndices) => state.deleteRows(tableId, rowIndices)}

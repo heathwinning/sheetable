@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useMemo, useRef, useEffect, useLayoutEffect, useImperativeHandle } from 'react';
-import type { TableSchema, Row, ValidationError } from './types';
+import type { TableSchema, Row, ValidationError, CellEdit } from './types';
 import { INTERNAL_ROW_ID } from './types';
 import { log } from './DebugLogger';
 import { useConfirm } from './DialogProvider';
@@ -20,6 +20,7 @@ import { ImageCellRenderer, useImageDialog } from './ImageCell';
 import { normalizeTemporalString, parseTemporalUnknown, formatDateCanonical, formatDateTimeCanonical } from './dateFormat';
 import { getCalc } from './chartFormat';
 import { sharedDefaultColDef } from './gridDefaults';
+import { parseClipboardText } from './csv';
 
 const DRAFT_ROW_ID = '_draft';
 const isDraftRowId = (rowId: unknown): rowId is string =>
@@ -86,6 +87,7 @@ interface SpreadsheetGridProps {
   schema: TableSchema;
   rows: Row[];
   onEdit: (rowIndex: number, columnName: string, newValue: string) => ValidationError[];
+  onPaste?: (edits: CellEdit[]) => Promise<ValidationError[]>;
   onInsert: (row: Row) => ValidationError[];
   onDeleteRow: (rowIndex: number) => ValidationError[] | Promise<ValidationError[]>;
   onDeleteRows: (rowIndices: number[]) => ValidationError[] | Promise<ValidationError[]>;
@@ -130,6 +132,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   schema,
   rows,
   onEdit,
+  onPaste,
   onInsert,
   onDeleteRows,
   onColumnWidthChange,
@@ -147,6 +150,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   onCellSelectionStats,
 }) => {
   const [error, setError] = useState<string | null>(null);
+  const [pasteStatus, setPasteStatus] = useState<'saving' | 'saved' | null>(null);
   const gridRef = useRef<AgGridReact>(null);
   const gridWrapperRef = useRef<HTMLDivElement>(null);
   const draftCounter = useRef(0);
@@ -577,6 +581,84 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   useEffect(() => {
     gridRef.current?.api?.refreshCells({ force: true });
   }, [revision]);
+
+  const pasteCells = async (event: React.ClipboardEvent<HTMLDivElement>) => {
+    if (readOnly || selectMode || !onPaste || event.defaultPrevented) return;
+    const api = gridRef.current?.api;
+    const focused = api?.getFocusedCell();
+    if (!api || !focused || focused.rowPinned) return;
+
+    const target = event.target as HTMLElement;
+    const cell = target.closest('.ag-cell[col-id]');
+    if (cell?.getAttribute('col-id') !== focused.column.getColId()
+      || cell.closest('.ag-row')?.getAttribute('row-index') !== String(focused.rowIndex)) return;
+    const text = event.clipboardData.getData('text/plain');
+    if (!text) return;
+    const values = parseClipboardText(text);
+    const isEditing = target.matches('input, textarea, [contenteditable]') || target.isContentEditable;
+    const isBlock = values.length > 1 || values[0]?.length > 1;
+    if (isEditing && (!isBlock || !target.matches('input.ag-input-field-input'))) return;
+
+    event.preventDefault();
+    if (pasteStatus === 'saving') return;
+    const displayedColumns = colOrderRef.current;
+    const startColumn = displayedColumns.indexOf(focused.column.getColId());
+    if (startColumn === -1) {
+      setError('Select a data cell before pasting.');
+      return;
+    }
+    const columns = new Map(schema.columns.map(column => [column.name, column]));
+    const edits: CellEdit[] = [];
+    for (const [offset, fields] of values.entries()) {
+      const node = api.getDisplayedRowAtIndex(focused.rowIndex + offset);
+      const rowId = node?.data?.[INTERNAL_ROW_ID];
+      const rowIndex = rowId && !isDraftRowId(rowId) ? getCurrentRowIndex(rowId) : undefined;
+      if (!node || rowIndex === undefined) {
+        setError('The pasted data extends beyond the existing rows.');
+        return;
+      }
+      for (const [index, field] of fields.entries()) {
+        const colId = displayedColumns[startColumn + index];
+        if (!colId) {
+          setError('The pasted data extends beyond the visible columns.');
+          return;
+        }
+        const gridColumn = api.getColumn(colId);
+        const columnName = gridColumn?.getColDef().field;
+        const column = columnName && columns.get(columnName);
+        if (!column || !gridColumn?.isCellEditable(node) || column.listOf === 'image') {
+          setError(`Cannot paste into "${gridColumn?.getColDef().headerName ?? colId}".`);
+          return;
+        }
+        const value = normalizeTemporalString(field.trim(), column.type);
+        edits.push({ rowIndex, columnName: column.name, value });
+      }
+    }
+    if (isEditing) api.stopEditing(true);
+    setError(null);
+    setPasteStatus('saving');
+    try {
+      const errors = await onPaste(edits);
+      if (errors.length) {
+        const { message, rowIndex, columnName } = errors[0];
+        const edit = edits.find(item => item.rowIndex === rowIndex && item.columnName === columnName);
+        const label = edit ? columns.get(edit.columnName)?.displayName || edit.columnName : '';
+        setError(label ? `${label}: ${message}` : message);
+        setPasteStatus(null);
+        return;
+      }
+      setPasteStatus('saved');
+    } catch {
+      setError('Could not save pasted cells.');
+      setPasteStatus(null);
+    }
+  };
+
+  useEffect(() => {
+    if (pasteStatus !== 'saved') return;
+    const timer = setTimeout(() => setPasteStatus(null), 3000);
+    return () => clearTimeout(timer);
+  }, [pasteStatus]);
 
   // Build AG Grid column definitions with valueSetter for validation
   const columnDefs: ColDef[] = useMemo(() => {
@@ -1271,6 +1353,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
           {rows.length} row{rows.length !== 1 ? 's' : ''}{displayedRowCount !== null ? ` (${displayedRowCount} shown)` : ''}
         </span>
         <span className="grid-status-spacer" />
+        <span role="status">{pasteStatus === 'saving' ? 'Saving pasted cells…' : pasteStatus === 'saved' ? 'Pasted cells saved' : ''}</span>
         {exportMode === 'picking' ? (
           <div className="grid-range-picker">
             <span role="status">Click two corners or drag to select cells.</span>
@@ -1298,6 +1381,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
       <div
         className={`grid-wrapper${showBottomDraftSpacer ? ' grid-wrapper--bottom-draft-spacer' : ''}`}
         ref={gridWrapperRef}
+        onPasteCapture={event => void pasteCells(event)}
         tabIndex={-1}
         data-picking-range={exportMode === 'picking' || undefined}
         style={{ flex: 1, minHeight: 0, zoom, touchAction: 'pan-x pan-y' }}

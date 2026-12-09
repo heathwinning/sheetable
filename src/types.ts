@@ -213,6 +213,12 @@ export interface BookInvite {
   createdAt: string;
 }
 
+export interface CellEdit {
+  rowIndex: number;
+  columnName: string;
+  value: string;
+}
+
 // Undo entry
 export interface UndoEntry {
   type: 'update' | 'insert' | 'delete';

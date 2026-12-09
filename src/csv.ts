@@ -13,10 +13,29 @@ export function downloadCsv(csv: string, filename: string): void {
 
 // Parse CSV text into rows
 export function parseCSV(text: string): string[][] {
+  return parseDelimitedText(text, ',');
+}
+
+export function parseClipboardText(text: string): string[][] {
+  return parseDelimitedText(text, '\t');
+}
+
+function parseDelimitedText(text: string, delimiter: ',' | '\t'): string[][] {
+  const clipboard = delimiter === '\t';
   const rows: string[][] = [];
   let current = '';
   let inQuotes = false;
   let row: string[] = [];
+  let recordStart = 0;
+
+  function finishRow() {
+    row.push(current);
+    if (clipboard || row.length > 1 || row[0] !== '') {
+      rows.push(row);
+    }
+    row = [];
+    current = '';
+  }
 
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
@@ -32,18 +51,15 @@ export function parseCSV(text: string): string[][] {
         current += ch;
       }
     } else {
-      if (ch === '"') {
+      if (ch === '"' && (!clipboard || current === '')) {
         inQuotes = true;
-      } else if (ch === ',') {
+      } else if (ch === delimiter) {
         row.push(current);
         current = '';
-      } else if (ch === '\n') {
-        row.push(current);
-        current = '';
-        if (row.length > 0 && !(row.length === 1 && row[0] === '')) {
-          rows.push(row);
-        }
-        row = [];
+      } else if (ch === '\n' || (clipboard && ch === '\r')) {
+        finishRow();
+        if (ch === '\r' && next === '\n') i++;
+        recordStart = i + 1;
       } else if (ch === '\r') {
         // skip carriage return
       } else {
@@ -52,10 +68,8 @@ export function parseCSV(text: string): string[][] {
     }
   }
 
-  // Last field/row
-  row.push(current);
-  if (row.length > 0 && !(row.length === 1 && row[0] === '')) {
-    rows.push(row);
+  if (recordStart < text.length) {
+    finishRow();
   }
 
   return rows;

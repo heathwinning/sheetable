@@ -1,6 +1,6 @@
 import type { ReportSummary, SheetOrderEntry } from '../shared/reportTypes';
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
-import type { TableSchema, ColumnDef, Row, ValidationError, ChartSheet, ChartConfig, ChartLayoutItem, ViewSheet, UndoEntry, SessionUser, BookInfo } from './types';
+import type { TableSchema, ColumnDef, Row, ValidationError, ChartSheet, ChartConfig, ChartLayoutItem, ViewSheet, UndoEntry, SessionUser, BookInfo, CellEdit } from './types';
 import { INTERNAL_ROW_ID } from './types';
 import * as api from './api';
 import { log } from './DebugLogger';
@@ -72,6 +72,7 @@ export interface UseAppStateReturn {
 
   // Row operations
   applyEdit: (tableId: string, rowIndex: number, columnName: string, newValue: string) => ValidationError[];
+  applyPaste: (tableId: string, edits: CellEdit[]) => Promise<ValidationError[]>;
   insertRow: (tableId: string, row: Row) => ValidationError[];
   deleteRow: (tableId: string, rowIndex: number) => Promise<ValidationError[]>;
   deleteRows: (tableId: string, rowIndices: number[]) => Promise<ValidationError[]>;
@@ -204,13 +205,22 @@ interface PendingCell {
   latest: symbol;
 }
 
-function enqueueWrite(rowId: string, fn: () => Promise<void>): void {
-  const prev = rowQueues.get(rowId) ?? Promise.resolve();
-  const next = prev.then(fn, fn).then(() => {
-    if (rowQueues.get(rowId) === next) rowQueues.delete(rowId);
-  });
-  rowQueues.set(rowId, next);
+function enqueueWrites<T>(keys: string[], write: () => Promise<T>): Promise<T> {
+  const pending = keys.map(key => rowQueues.get(key));
+  const result = Promise.all(pending).then(write);
+  const settled = result.then(release, release);
+  function release() {
+    for (const key of keys) {
+      if (rowQueues.get(key) === settled) rowQueues.delete(key);
+    }
+  }
+  for (const key of keys) rowQueues.set(key, settled);
+  return result;
 }
+
+type UpdateEntry = UndoEntry & { column: string; oldValue: string; newValue: string };
+type UndoAction = UndoEntry | { type: 'paste'; tableId: string; updates: UpdateEntry[]; pending: boolean };
+type RowUpdate = { row: Row; entry: UpdateEntry };
 
 // ---- Main hook ----
 
@@ -260,7 +270,7 @@ export function useAppState(): UseAppStateReturn {
   const rowsRef = useRef<Map<string, Row[]>>(new Map());
   const chartSheetsRef = useRef<Map<string, ChartSheet>>(new Map());
   const viewSheetsRef = useRef<Map<string, ViewSheet>>(new Map());
-  const undoStackRef = useRef<UndoEntry[]>([]);
+  const undoStackRef = useRef<UndoAction[]>([]);
   const rowIndexCacheRef = useRef<Map<string, { rows: Row[]; length: number; byId: Map<string, Row> }>>(new Map());
   const rowLoadsRef = useRef(new Map<string, Promise<void>>());
   const pendingCellsRef = useRef(new WeakMap<Row, Map<string, PendingCell>>());
@@ -917,41 +927,60 @@ export function useAppState(): UseAppStateReturn {
 
   // ---- Row operations with client-side validation + async server writes ----
 
-  const persistCellEdit = useCallback((
-    table: string, row: Row, column: string, value: string, previous: string, entry?: UndoEntry,
-  ) => {
-    if (!activeBookId) return;
-    const rowId = row[INTERNAL_ROW_ID];
-    const queueKey = JSON.stringify([activeBookId, table, rowId]);
+  const persistUpdates = useCallback(async (table: string, updates: RowUpdate[]) => {
+    if (!activeBookId || updates.length === 0) return null;
     const rowsByTable = rowsRef.current;
-    const undoStack = undoStackRef.current;
-    const cells = pendingCellsRef.current.get(row) ?? new Map<string, PendingCell>();
-    pendingCellsRef.current.set(row, cells);
     const version = Symbol();
-    const cell = cells.get(column) ?? { confirmed: previous, latest: version };
-    cell.latest = version;
-    cells.set(column, cell);
+    const byRowId = new Map<string, Record<string, string>>();
+    const pending = updates.map(({ row, entry }) => {
+      const cells = pendingCellsRef.current.get(row) ?? new Map<string, PendingCell>();
+      pendingCellsRef.current.set(row, cells);
+      const cell = cells.get(entry.column) ?? { confirmed: entry.oldValue, latest: version };
+      cell.latest = version;
+      cells.set(entry.column, cell);
+      const values = byRowId.get(entry.rowId) ?? Object.create(null) as Record<string, string>;
+      values[entry.column] = entry.newValue;
+      byRowId.set(entry.rowId, values);
+      return { row, entry, cell, cells };
+    });
+    const keys = [...byRowId.keys()].map(rowId => JSON.stringify([activeBookId, table, rowId]));
 
-    enqueueWrite(queueKey, async () => {
-      if (entry) entry.oldValue = cell.confirmed;
+    return enqueueWrites(keys, async () => {
+      for (const { entry, cell } of pending) entry.oldValue = cell.confirmed;
       try {
-        await api.updateRow(activeBookId, table, rowId, { [column]: value });
-        cell.confirmed = value;
+        if (byRowId.size === 1) {
+          const [rowId, values] = byRowId.entries().next().value!;
+          await api.updateRow(activeBookId, table, rowId, values);
+        } else {
+          await api.bulkRowOps(activeBookId, table, [...byRowId].map(([rowId, data]) =>
+            ({ type: 'update', rowId, data })));
+        }
+        for (const { entry, cell } of pending) cell.confirmed = entry.newValue;
+        return null;
       } catch (error) {
         console.error('Server write failed:', error);
-        if (entry) {
-          const index = undoStack.indexOf(entry);
-          if (index !== -1) undoStack.splice(index, 1);
-        }
+        return error instanceof Error ? error.message : 'Could not save edits';
       } finally {
-        if (cell.latest === version) {
-          cells.delete(column);
-          row[column] = cell.confirmed;
+        for (const { row, entry, cell, cells } of pending) {
+          if (cell.latest === version) {
+            cells.delete(entry.column);
+            row[entry.column] = cell.confirmed;
+          }
         }
         if (rowsRef.current === rowsByTable) bump();
       }
     });
   }, [activeBookId, bump]);
+
+  const validateEdit = useCallback((col: ColumnDef, value: string, rowIndex: number): ValidationError[] => {
+    const errors = validateType(col.type, value, rowIndex, col.name);
+    if (errors.length > 0) return errors;
+    const refTable = referencedTable(col);
+    if (refTable && missingReference(col, value, rowsRef.current.get(refTable))) {
+      return [{ message: `Referenced row not found in "${refTable}"`, rowIndex, columnName: col.name }];
+    }
+    return [];
+  }, []);
 
   const applyEdit = useCallback((tableId: string, rowIndex: number, columnName: string, newValue: string): ValidationError[] => {
     const schema = schemasRef.current.get(tableId);
@@ -963,9 +992,8 @@ export function useAppState(): UseAppStateReturn {
     const col = schema.columns.find(c => c.name === columnName);
     if (!col) return [{ message: `Column "${columnName}" not found`, rowIndex }];
 
-    // Type validation
-    const typeErrors = validateType(col.type, newValue, rowIndex, columnName);
-    if (typeErrors.length > 0) return typeErrors;
+    const validation = validateEdit(col, newValue, rowIndex);
+    if (validation.length > 0) return validation;
 
     // Unique key validation
     if (schema.uniqueKeys.includes(columnName)) {
@@ -977,25 +1005,102 @@ export function useAppState(): UseAppStateReturn {
       if (errors.length > 0) return errors;
     }
 
-    // Reference validation
-    const editRefTable = referencedTable(col);
-    if (editRefTable && newValue !== '' && missingReference(col, newValue, rowsRef.current.get(editRefTable))) {
-      return [{ message: `Referenced row not found in "${editRefTable}"`, rowIndex }];
-    }
-
     // Apply optimistic update
     const oldValue = rows[rowIndex][columnName] ?? '';
     const rowId = rows[rowIndex][INTERNAL_ROW_ID];
     rows[rowIndex][columnName] = newValue;
 
-    const entry: UndoEntry = { type: 'update', tableId, rowId, column: columnName, oldValue, newValue };
-    undoStackRef.current.push(entry);
+    const entry: UpdateEntry = { type: 'update', tableId, rowId, column: columnName, oldValue, newValue };
+    const undoStack = undoStackRef.current;
+    undoStack.push(entry);
     log('applyEdit:', tableId, rowId, columnName, oldValue, '->', newValue);
-    persistCellEdit(tableId, rows[rowIndex], columnName, newValue, oldValue, entry);
+    void persistUpdates(tableId, [{ row: rows[rowIndex], entry }]).then(error => {
+      if (!error) return;
+      const index = undoStack.indexOf(entry);
+      if (index !== -1) undoStack.splice(index, 1);
+      if (undoStackRef.current === undoStack) bump();
+    });
 
     bump();
     return [];
-  }, [bump, persistCellEdit]);
+  }, [bump, persistUpdates, validateEdit]);
+
+  const savePaste = useCallback(async (tableId: string, updates: RowUpdate[], entries: UpdateEntry[]) => {
+    const rowsById = new Map<string, RowUpdate[]>();
+    for (const update of updates) {
+      const id = update.entry.rowId;
+      const rowUpdates = rowsById.get(id) ?? [];
+      rowUpdates.push(update);
+      rowsById.set(id, rowUpdates);
+    }
+
+    // The bulk endpoint writes up to 100 row statements in one D1 transaction.
+    const groups = [...rowsById.values()];
+    const writes = [];
+    for (let start = 0; start < groups.length; start += 100) {
+      const chunk = groups.slice(start, start + 100).flat();
+      writes.push(persistUpdates(tableId, chunk).then(error => ({ chunk, error })));
+    }
+    const results = await Promise.all(writes);
+    const failed = new Set(results.filter(result => result.error).flatMap(result => result.chunk.map(({ entry }) => entry)));
+    if (!failed.size) return null;
+    for (let i = entries.length - 1; i >= 0; i--) {
+      if (failed.has(entries[i])) entries.splice(i, 1);
+    }
+    return `${updates.length - failed.size} of ${updates.length} cell changes saved. ${results.find(result => result.error)?.error}`;
+  }, [persistUpdates]);
+
+  const applyPaste = useCallback(async (tableId: string, edits: CellEdit[]): Promise<ValidationError[]> => {
+    const schema = schemasRef.current.get(tableId);
+    const rows = rowsRef.current.get(tableId);
+    if (!schema || !rows) return [{ message: 'Table not found', rowIndex: -1 }];
+
+    const columns = new Map(schema.columns.map(col => [col.name, col]));
+    const proposed = new Map<number, Row>();
+    const keyEdits = new Set<number>();
+    const updates: RowUpdate[] = [];
+    for (const { rowIndex, columnName, value } of edits) {
+      const row = rows[rowIndex];
+      const column = columns.get(columnName);
+      if (!row || !column) return [{ message: 'Target cell not found', rowIndex, columnName }];
+      const oldValue = row[columnName] ?? '';
+      if (oldValue === value) continue;
+      const errors = validateEdit(column, value, rowIndex);
+      if (errors.length) return errors;
+      const nextRow = proposed.get(rowIndex) ?? { ...row };
+      nextRow[columnName] = value;
+      proposed.set(rowIndex, nextRow);
+      if (schema.uniqueKeys.includes(columnName)) keyEdits.add(rowIndex);
+      updates.push({ row, entry: { type: 'update', tableId, rowId: row[INTERNAL_ROW_ID], column: columnName, oldValue, newValue: value } });
+    }
+    if (!updates.length) return [];
+
+    if (keyEdits.size) {
+      const finalRows = rows.map((row, index) => proposed.get(index) ?? row);
+      for (const index of keyEdits) {
+        const row = finalRows[index];
+        const keys = Object.fromEntries(schema.uniqueKeys.map(column => [column, row[column]]));
+        const errors = validateUniqueKey(finalRows, schema, keys, index);
+        if (errors.length) return errors;
+      }
+    }
+
+    const undoStack = undoStackRef.current;
+    const entries = updates.map(({ entry }) => entry);
+    const action: UndoAction = { type: 'paste', tableId, updates: entries, pending: true };
+    for (const { row, entry } of updates) row[entry.column] = entry.newValue;
+    undoStack.push(action);
+    const saving = savePaste(tableId, updates, entries);
+    bump();
+    const error = await saving;
+    action.pending = false;
+    if (entries.length === 0) {
+      const index = undoStack.indexOf(action);
+      if (index !== -1) undoStack.splice(index, 1);
+    }
+    if (undoStackRef.current === undoStack) bump();
+    return error ? [{ message: error, rowIndex: -1 }] : [];
+  }, [bump, savePaste, validateEdit]);
 
   const doInsertRow = useCallback((tableId: string, row: Row): ValidationError[] => {
     const schema = schemasRef.current.get(tableId);
@@ -1124,11 +1229,16 @@ export function useAppState(): UseAppStateReturn {
   const doDeleteRow = useCallback((tableId: string, rowIndex: number) =>
     doDeleteRows(tableId, [rowIndex]), [doDeleteRows]);
 
-  const canUndo = undoStackRef.current.length > 0;
+  const latestUndo = undoStackRef.current.at(-1);
+  const canUndo = Boolean(latestUndo && (latestUndo.type !== 'paste' || !latestUndo.pending));
 
   const doUndo = useCallback((): ValidationError[] => {
-    const entry = undoStackRef.current.pop();
+    const entry = undoStackRef.current.at(-1);
     if (!entry) return [];
+    if (entry.type === 'paste' && entry.pending) {
+      return [{ message: 'Wait for the paste to finish saving before undoing it.', rowIndex: -1 }];
+    }
+    undoStackRef.current.pop();
 
     const rows = rowsRef.current.get(entry.tableId);
     if (!rows) return [];
@@ -1138,8 +1248,20 @@ export function useAppState(): UseAppStateReturn {
       if (row) {
         const previous = row[entry.column] ?? '';
         row[entry.column] = entry.oldValue;
-        persistCellEdit(entry.tableId, row, entry.column, entry.oldValue, previous);
+        void persistUpdates(entry.tableId, [{
+          row, entry: { ...entry, column: entry.column, oldValue: previous, newValue: entry.oldValue },
+        }]);
       }
+    } else if (entry.type === 'paste') {
+      const rowsById = new Map(rows.map(row => [row[INTERNAL_ROW_ID], row]));
+      const updates = entry.updates.flatMap(update => {
+        const row = rowsById.get(update.rowId);
+        if (!row) return [];
+        const previous = row[update.column] ?? '';
+        row[update.column] = update.oldValue;
+        return [{ row, entry: { ...update, oldValue: previous, newValue: update.oldValue } }];
+      });
+      void savePaste(entry.tableId, updates, []);
     } else if (entry.type === 'insert') {
       const idx = rows.findIndex(r => r[INTERNAL_ROW_ID] === entry.rowId);
       if (idx >= 0) {
@@ -1157,7 +1279,7 @@ export function useAppState(): UseAppStateReturn {
 
     bump();
     return [];
-  }, [activeBookId, bump, persistCellEdit]);
+  }, [activeBookId, bump, persistUpdates, savePaste]);
 
   // ---- Chart sheets ----
   const getChartSheet = useCallback((id: string) => chartSheetsRef.current.get(id), []);
@@ -1296,6 +1418,7 @@ export function useAppState(): UseAppStateReturn {
     updateSchema: doUpdateSchema,
 
     applyEdit,
+    applyPaste,
     insertRow: doInsertRow,
     deleteRow: doDeleteRow,
     deleteRows: doDeleteRows,
