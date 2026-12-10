@@ -22,12 +22,29 @@ const dateFormatCache = new Map<string, (d: Date) => string>();
 const parser = new Parser();
 
 function buildCalc(expr: string) {
-  // Support {colName} syntax — strip braces so expr-eval sees bare identifiers
-  const normalized = expr.replace(/\{([^}]+)\}/g, (_, n: string) => n).trim();
+  // Bind linked fields as scalar variables so the parser doesn't treat paths as object access.
+  const references = new Map<string, string>();
+  let referenceIndex = 0;
+  const normalized = expr.replace(/\{([^}]+)\}/g, (_, name: string) => {
+    const path = name.trim();
+    if (!/^[a-z_]\w*(?:\.[a-z_]\w*)+$/i.test(path)) return name;
+    let variable = references.get(path);
+    if (!variable) {
+      do {
+        variable = `$sheetableRef${referenceIndex++}`;
+      } while (expr.includes(variable));
+      references.set(path, variable);
+    }
+    return variable;
+  }).trim();
   try {
     const compiled = parser.parse(normalized);
-    return (v: number, ctx?: Record<string, number>) => {
-      try { return Number(compiled.evaluate({ value: v, ...ctx })); }
+    return (v: number, ctx?: Record<string, number>, resolveReference?: (path: string) => number) => {
+      const values: Record<string, number> = { value: v, ...ctx };
+      if (resolveReference) {
+        for (const [path, variable] of references) values[variable] = resolveReference(path);
+      }
+      try { return Number(compiled.evaluate(values)); }
       catch { return v; }
     };
   } catch {

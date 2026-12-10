@@ -517,6 +517,7 @@ const TableViewPage: React.FC<{ state: UseAppStateReturn; gridExportRef: React.R
               getReferencedRow={state.getReferencedRow}
               getReferenceRows={state.getReferenceRows}
               resolveColumnPath={state.resolveColumnPath}
+              resolveCalculatedValue={state.resolveCalculatedValue}
               resolveColumnPathLabel={state.resolveColumnPathLabel}
               resolveColumnPathLeafLabel={state.resolveColumnPathLeafLabel}
               onCreateReferenceRow={state.activeBookRole !== 'viewer' ? openCreateReferenceRow : undefined}
@@ -1064,6 +1065,7 @@ const ViewSheetPage: React.FC<{ state: UseAppStateReturn; gridExportRef: React.R
             getReferencedRow={state.getReferencedRow}
             getReferenceRows={state.getReferenceRows}
             resolveColumnPath={state.resolveColumnPath}
+            resolveCalculatedValue={state.resolveCalculatedValue}
             resolveColumnPathLabel={state.resolveColumnPathLabel}
             resolveColumnPathLeafLabel={state.resolveColumnPathLeafLabel}
           />

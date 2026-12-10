@@ -4,7 +4,7 @@ import type { TableSchema, ColumnDef, Row, ValidationError, ChartSheet, ChartCon
 import { INTERNAL_ROW_ID } from './types';
 import * as api from './api';
 import { log } from './DebugLogger';
-import { applyChartValueFormat } from './chartFormat';
+import { applyChartValueFormat, getCalc } from './chartFormat';
 import type { ColumnPath } from './columnExpressions';
 
 type RememberedAccount = Pick<SessionUser, 'id' | 'email'>;
@@ -106,8 +106,9 @@ export interface UseAppStateReturn {
   getReferenceRows: (refTable: string) => Row[];
   resolveColumnPath: (tableName: string, row: Row, path: string) => string;
   resolveColumnPathLabel: (tableName: string, path: string) => string;
+  resolveCalculatedValue: (tableName: string, row: Row, columnName: string) => number;
   resolveColumnPathLeafLabel: (tableName: string, path: string) => string;
-  getColumnPaths: (tableName: string) => ColumnPath[];
+  getColumnPaths: (tableName: string | undefined, rootColumns?: ColumnDef[]) => ColumnPath[];
 
   // Revision counter
   revision: number;
@@ -508,49 +509,53 @@ export function useAppState(): UseAppStateReturn {
     return rowsRef.current.get(refTable) ?? EMPTY_ROWS;
   }, []);
 
-  const resolveColumnPath = useCallback((tableName: string, row: Row, path: string): string => {
-    const parts = path.split('.');
-    const schema = schemasRef.current.get(tableName);
-    if (!schema) return '';
+  const resolveColumnValue = useCallback((tableName: string, row: Row, path: string, raw: boolean): string | number => {
+    const active = new Map<Row, Set<ColumnDef>>();
 
-    const colName = parts[0];
-    const value = row[colName] ?? '';
+    const resolve = (table: string, currentRow: Row, columnPath: string, useRawValue: boolean): string | number => {
+      const schema = schemasRef.current.get(table);
+      if (!schema) return '';
 
-    // Check if this is a calculated column (only at root level, non-dotted)
-    if (parts.length === 1) {
-      const calcCol = schema.columns.find(c => c.name === colName && c.type === 'calculated');
-      if (calcCol?.expression) {
-        // Build a context with all numeric column values from the row
-        const ctx: Record<string, number> = {};
-        for (const col of schema.columns) {
-          const v = Number(row[col.name]);
-          ctx[col.name] = isNaN(v) ? 0 : v;
-        }
-        return applyChartValueFormat(0, { valueCalc: calcCol.expression }, ctx);
+      const [name, ...rest] = columnPath.split('.');
+      const col = schema.columns.find(candidate => candidate.name === name);
+      const value = currentRow[name] ?? '';
+
+      if (!rest.length && col?.type === 'calculated' && col.expression) {
+        const evaluating = active.get(currentRow) ?? new Set<ColumnDef>();
+        if (evaluating.has(col)) return NaN;
+        active.set(currentRow, evaluating);
+        evaluating.add(col);
+        const ctx = Object.fromEntries(schema.columns.map(column => [column.name, Number(currentRow[column.name]) || 0]));
+        const result = getCalc(col.expression)(0, ctx, reference => {
+          const referencedValue = resolve(table, currentRow, reference, true);
+          return typeof referencedValue === 'number' ? referencedValue : Number(referencedValue) || 0;
+        });
+        evaluating.delete(col);
+        if (!evaluating.size) active.delete(currentRow);
+        return useRawValue ? result : applyChartValueFormat(result, {});
       }
-    }
 
-    if (parts.length === 1) {
-      const col = schema.columns.find(c => c.name === colName);
-      if (col?.type === 'reference' && col.refTable && value) {
-        const refRow = getReferencedRow(col.refTable, value);
-        if (!refRow) return '';
-        const displayCols = col.refDisplayColumns ?? [];
-        if (displayCols.length > 0) {
-          return displayCols.map(dc => resolveColumnPath(col.refTable!, refRow, dc)).filter(Boolean).join(' · ');
-        }
-        return value;
-      }
-      return value;
-    }
+      if (col?.type !== 'reference' || !col.refTable || !value) return rest.length ? '' : value;
+      if (!rest.length && useRawValue) return value;
 
-    const col = schema.columns.find(c => c.name === colName);
-    if (!col || col.type !== 'reference' || !col.refTable || !value) return '';
+      const refTable = col.refTable;
+      const refRow = getReferencedRow(refTable, value);
+      if (!refRow) return '';
+      if (rest.length) return resolve(refTable, refRow, rest.join('.'), useRawValue);
+      const displayCols = col.refDisplayColumns ?? [];
+      return displayCols.length
+        ? displayCols.map(displayPath => resolve(refTable, refRow, displayPath, false)).filter(Boolean).join(' · ')
+        : value;
+    };
 
-    const refRow = getReferencedRow(col.refTable, value);
-    if (!refRow) return '';
-    return resolveColumnPath(col.refTable, refRow, parts.slice(1).join('.'));
+    return resolve(tableName, row, path, raw);
   }, [getReferencedRow]);
+
+  const resolveColumnPath = useCallback((tableName: string, row: Row, path: string): string =>
+    String(resolveColumnValue(tableName, row, path, false)), [resolveColumnValue]);
+
+  const resolveCalculatedValue = useCallback((tableName: string, row: Row, columnName: string): number =>
+    Number(resolveColumnValue(tableName, row, columnName, true)), [resolveColumnValue]);
 
   const resolveColumnPathLabel = useCallback((tableName: string, path: string): string => {
     const parts = path.split('.').filter(Boolean);
@@ -614,17 +619,17 @@ export function useAppState(): UseAppStateReturn {
     return walk(tableName, path, 0);
   }, []);
 
-  const getColumnPaths = useCallback((tableName: string): ColumnPath[] => {
+  const getColumnPaths = useCallback((tableName: string | undefined, rootColumns?: ColumnDef[]): ColumnPath[] => {
     const MAX_DEPTH = 3;
     const result: ColumnPath[] = [];
-    const seen = new Set<string>(); // prevent cycles
+    const seen = new Set<string | undefined>(); // prevent cycles
 
-    const walk = (table: string, prefix: string, labelPrefix: string, depth: number) => {
+    const walk = (table: string | undefined, prefix: string, labelPrefix: string, depth: number) => {
       if (depth > MAX_DEPTH || seen.has(table)) return;
+      const columns = (depth === 0 ? rootColumns : undefined) ?? (table === undefined ? undefined : schemasRef.current.get(table)?.columns);
+      if (!columns) return;
       seen.add(table);
-      const schema = schemasRef.current.get(table);
-      if (!schema) return;
-      for (const col of schema.columns) {
+      for (const col of columns) {
         const path = prefix ? `${prefix}.${col.name}` : col.name;
         const colLabel = col.displayName || col.name;
         const label = labelPrefix ? `${labelPrefix} → ${colLabel}` : colLabel;
@@ -1447,6 +1452,7 @@ export function useAppState(): UseAppStateReturn {
     getReferencedRow,
     getReferenceRows,
     resolveColumnPath,
+    resolveCalculatedValue,
     resolveColumnPathLabel,
     resolveColumnPathLeafLabel,
     getColumnPaths,

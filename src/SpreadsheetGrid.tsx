@@ -18,7 +18,6 @@ import { parseListItems } from './listValue';
 import { Thumb } from './Thumb';
 import { ImageCellRenderer, useImageDialog } from './ImageCell';
 import { normalizeTemporalString, parseTemporalUnknown, formatDateCanonical, formatDateTimeCanonical } from './dateFormat';
-import { getCalc } from './chartFormat';
 import { sharedDefaultColDef } from './gridDefaults';
 import { parseClipboardText } from './csv';
 
@@ -101,6 +100,7 @@ interface SpreadsheetGridProps {
   getReferencedRow: (refTable: string, rowId: string) => Row | undefined;
   getReferenceRows: (refTable: string) => Row[];
   resolveColumnPath: (tableName: string, row: Row, path: string) => string;
+  resolveCalculatedValue: (tableName: string, row: Row, columnName: string) => number;
   resolveColumnPathLabel: (tableName: string, path: string) => string;
   resolveColumnPathLeafLabel: (tableName: string, path: string) => string;
   onCreateReferenceRow?: (refTable: string, seedText: string) => Promise<string | null>;
@@ -143,6 +143,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   getReferencedRow,
   getReferenceRows,
   resolveColumnPath,
+  resolveCalculatedValue,
   resolveColumnPathLabel,
   resolveColumnPathLeafLabel,
   onCreateReferenceRow,
@@ -1003,10 +1004,8 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     });
 
     // Append read-only calculated columns (showInGrid === true)
-    const dataColNames = schema.columns.filter(c => c.type !== 'calculated').map(c => c.name);
     for (const calc of schema.columns.filter(c => c.type === 'calculated' && c.showInGrid)) {
       if (!calc.expression) continue;
-      const calcFn = getCalc(calc.expression);
       cols.push({
         field: `__calc__${calc.name}`,
         headerName: calc.displayName || calc.name,
@@ -1014,9 +1013,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
         suppressMovable: true,
         valueGetter: (params) => {
           if (!params.data || isDraftRowId(params.data[INTERNAL_ROW_ID])) return '';
-          const ctx: Record<string, number> = {};
-          for (const n of dataColNames) ctx[n] = Number(params.data[n]) || 0;
-          const result = calcFn(0, ctx);
+          const result = resolveCalculatedValue(schema.name, params.data, calc.name);
           return Number.isFinite(result) ? result : '';
         },
         cellStyle: { color: 'var(--color-text-muted, #888)', fontStyle: 'italic' },
@@ -1044,7 +1041,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
 
     return cols;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [schema, bookId, hasOpenRecordColumn, getReferencedRow, getReferenceRows, resolveColumnPath, resolveColumnPathLabel, removeDraftRow, getCurrentRowIndex, insertDraftRow, commitRowEdit, createReferenceRow, openRecord]);
+  }, [schema, bookId, hasOpenRecordColumn, getReferencedRow, getReferenceRows, resolveColumnPath, resolveCalculatedValue, resolveColumnPathLabel, removeDraftRow, getCurrentRowIndex, insertDraftRow, commitRowEdit, createReferenceRow, openRecord]);
 
   // Style draft row with dimmer text
   const getRowClass = useCallback((params: RowClassParams) => {

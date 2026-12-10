@@ -204,6 +204,7 @@ const VALID_COL_NAME = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 const CALC_HINT_ROWS = [
   { expr: '{distance} / 1000', desc: 'Divide a column by a constant' },
   { expr: '{price} * {quantity}', desc: 'Multiply two columns' },
+  { expr: '{product.price} * {quantity}', desc: 'Use a value from a referenced row' },
   { expr: '{revenue} - {cost}', desc: 'Subtract two columns' },
   { expr: 'round({value} * 1.1, 2)', desc: 'Round to 2 decimal places' },
   { expr: 'abs({balance})', desc: 'Absolute value' },
@@ -347,7 +348,7 @@ const CalcHint: React.FC = () => {
             </tbody>
           </table>
           <div style={{ marginTop: 4 }}>
-            Reference columns with <code>{'{col_id}'}</code>. Type <code>{'{'}</code> in the expression box to pick a column. Column IDs are auto-generated identifiers — e.g. <code>monthly_revenue</code>.{' '}
+            Type <code>{'{'}</code> to pick a column. Use <code>{'{column_id}'}</code> for a local value or <code>{'{reference_id.column_id}'}</code> for a value from a linked row.{' '}
             <a
               href="https://github.com/silentmatt/expr-eval#expression-syntax"
               target="_blank"
@@ -508,6 +509,13 @@ export const EditTablePage: React.FC<EditTablePageProps> = ({ state }) => {
   const [refDialogCol, setRefDialogCol] = useState<number | null>(null);
   const [calcDialogCol, setCalcDialogCol] = useState<number | null>(null);
   const [listDialogCol, setListDialogCol] = useState<number | null>(null);
+  const calcColumns = calcDialogCol === null ? [] : [
+    ...columns.filter(c => c.type !== 'calculated' && VALID_COL_NAME.test(c.name))
+      .map(c => ({ id: c.name, label: c.displayName || c.name })),
+    ...state.getColumnPaths(tableId, columns)
+      .filter(c => c.path.includes('.') && c.path.split('.').every(part => VALID_COL_NAME.test(part)))
+      .map(c => ({ id: c.path, label: c.label })),
+  ];
 
   const onColumnRowDragEnd = useCallback((event: RowDragEndEvent) => {
     const orderedRows: Array<{ _idx: number }> = [];
@@ -1553,7 +1561,7 @@ export const EditTablePage: React.FC<EditTablePageProps> = ({ state }) => {
           <CalcConfigDialog
             col={columns[calcDialogCol]}
             colIndex={calcDialogCol}
-            allColumns={columns.filter(c => c.type !== 'calculated' && VALID_COL_NAME.test(c.name))}
+            columns={calcColumns}
             onUpdate={(idx, updates) => updateColumn(idx, updates)}
             onClose={() => setCalcDialogCol(null)}
           />
@@ -2485,10 +2493,10 @@ const ListTypeDialog: React.FC<{
 const CalcConfigDialog: React.FC<{
   col: ColumnDef;
   colIndex: number;
-  allColumns: ColumnDef[];
+  columns: React.ComponentProps<typeof ExprInput>['columns'];
   onUpdate: (idx: number, updates: Partial<ColumnDef>) => void;
   onClose: () => void;
-}> = ({ col, colIndex, allColumns, onUpdate, onClose }) => {
+}> = ({ col, colIndex, columns, onUpdate, onClose }) => {
   const [expr, setExpr] = React.useState(col.expression ?? '');
   const [showInGrid, setShowInGrid] = React.useState(!!col.showInGrid);
 
@@ -2509,7 +2517,7 @@ const CalcConfigDialog: React.FC<{
               style={{ fontFamily: 'monospace', fontSize: 13, width: '100%', boxSizing: 'border-box' }}
               placeholder="e.g. {distance} / 1000"
               value={expr}
-              columns={allColumns.map(c => ({ id: c.name, label: c.displayName || c.name }))}
+              columns={columns}
               onChange={setExpr}
             />
           </div>
