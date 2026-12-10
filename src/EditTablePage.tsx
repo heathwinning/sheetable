@@ -4,7 +4,8 @@ import { autoUpdate, flip, hide, shift, size, useFloating } from '@floating-ui/r
 import { useNavigate, useParams, useLocation } from 'react-router-dom';
 import Select from './Select';
 import { dialogSelectStyles } from './selectStyles';
-import { DATE_FORMATS } from './dateFormatsList';
+import FormatField from './FormatField';
+import { dateFormatInputValue, getDateFormatPresets } from './dateFormatsList';
 import type { ColumnDef, ColumnType, ListItemType, Row, TableSchema } from './types';
 import { INTERNAL_ROW_ID, typeOptions, listItemTypeOptions } from './types';
 import type { UseAppStateReturn } from './useAppState';
@@ -16,7 +17,25 @@ import type { CustomCellEditorProps } from 'ag-grid-react';
 import { previewMigration, applyMigration, previewExtract } from './typeMigration';
 import type { MigrationPreview } from './typeMigration';
 import { sharedDefaultColDef } from './gridDefaults';
+import { canKeepColumnFormat, getColumnFormatPresets, getColumnFormatTemplate, previewColumnDisplayFormat } from './columnDisplayFormat';
 import * as api from './api';
+
+function ColumnFormatEditor({ data, value, onValueChange }: CustomCellEditorProps<{ type: ColumnType }>) {
+  const template = value ?? '';
+  return (
+    <div className="format-field-popup">
+      <FormatField
+        label="Display format"
+        options={getColumnFormatPresets(data.type)}
+        value={template}
+        onChange={onValueChange}
+        placeholder="Default"
+        preview={previewColumnDisplayFormat(data.type, template)}
+        autoFocus
+      />
+    </div>
+  );
+}
 
 function TypeCellEditor({ value, onValueChange, stopEditing, data, onSameType }: CustomCellEditorProps & { onSameType?: (idx: number) => void }) {
   const listRef = useRef<HTMLDivElement>(null);
@@ -419,6 +438,8 @@ export const EditTablePage: React.FC<EditTablePageProps> = ({ state }) => {
     refUpdates?: Partial<ColumnDef>;
     dateFormat?: string;
   } | null>(null);
+  const [migrationError, setMigrationError] = useState<string | null>(null);
+  const [savingMigration, setSavingMigration] = useState(false);
 
   // Unified migrations/normalization dialog state
   const [migrationsDialogOpen, setMigrationsDialogOpen] = useState(false);
@@ -463,6 +484,7 @@ export const EditTablePage: React.FC<EditTablePageProps> = ({ state }) => {
       name: col.name,
       displayName: col.displayName ?? '',
       type: col.type,
+      displayFormat: getColumnFormatTemplate(col.type, col.displayFormat),
       isKey: uniqueKeys.includes(col.name.trim()),
       truncate: col.truncate ?? false,
       sortDir: (() => {
@@ -656,6 +678,7 @@ export const EditTablePage: React.FC<EditTablePageProps> = ({ state }) => {
 
         const refUpdates: Partial<ColumnDef> = {
           type: newType,
+          displayFormat: canKeepColumnFormat(oldType, newType) ? columns[idx].displayFormat : undefined,
           refTable: newType === 'reference' ? (otherTableIds[0] ?? '') : undefined,
           refDisplayColumns: newType === 'reference' ? [] : undefined,
           refSearchColumns: newType === 'reference' ? [] : undefined,
@@ -693,6 +716,27 @@ export const EditTablePage: React.FC<EditTablePageProps> = ({ state }) => {
         if (newType === 'list') {
           requestAnimationFrame(() => setListDialogCol(idx));
         }
+        return true;
+      },
+    },
+    {
+      headerName: 'Format',
+      field: 'displayFormat',
+      flex: 2,
+      minWidth: 120,
+      editable: params => getColumnFormatPresets(params.data.type).length > 0,
+      cellEditor: ColumnFormatEditor,
+      cellEditorPopup: true,
+      cellEditorPopupPosition: 'under',
+      valueFormatter: params => {
+        const presets = getColumnFormatPresets(params.data.type);
+        const preset = presets.find(option => option.value === params.value);
+        return preset?.label ?? (params.value || (presets.length ? 'Default' : ''));
+      },
+      valueSetter: (params: ValueSetterParams) => {
+        const displayFormat = params.newValue || undefined;
+        if (params.oldValue === (displayFormat ?? '')) return false;
+        updateColumn(params.data._idx, { displayFormat });
         return true;
       },
     },
@@ -863,19 +907,27 @@ export const EditTablePage: React.FC<EditTablePageProps> = ({ state }) => {
   };
 
   // Immediately apply a type migration and save the schema
-  const applyMigrationNow = (colIndex: number, newType: ColumnType, refUpdates: Partial<ColumnDef>, dateFormat?: string) => {
+  const applyMigrationNow = async (colIndex: number, newType: ColumnType, refUpdates: Partial<ColumnDef>, dateFormat?: string) => {
     if (!tableId) return;
     const rows = state.getRows(tableId);
     if (!rows.length && !state.getSchema(tableId)) return;
     const colName = columns[colIndex].name.trim();
     const oldType = columns[colIndex].type;
-    // Migrate data in-place
-    applyMigration(rows, colName, oldType, newType, dateFormat);
-    // Update local column state
     const newColumns = columns.map((c, i) => i === colIndex ? { ...c, ...refUpdates } : c);
+    const usesDateFormat = !!dateFormat && (newType === 'date' || newType === 'datetime');
+    if (usesDateFormat) {
+      const migratedRows = rows.map(row => ({ ...row }));
+      applyMigration(migratedRows, colName, oldType, newType, dateFormat);
+      const rowValues = migratedRows
+        .flatMap((row, index) => row[colName] !== rows[index][colName]
+          ? [{ rowId: row[INTERNAL_ROW_ID], value: row[colName] ?? '' }]
+          : []);
+      await state.updateSchema(tableId, buildSchema(newColumns), { columnName: colName, rows: rowValues });
+    } else {
+      applyMigration(rows, colName, oldType, newType, dateFormat);
+      await state.updateSchema(tableId, buildSchema(newColumns));
+    }
     setColumns(newColumns);
-    // Save schema immediately
-    state.updateSchema(tableId, buildSchema(newColumns));
   };
 
   // Migrate to reference by matching source->ref column pairs into a named result column.
@@ -1516,7 +1568,11 @@ export const EditTablePage: React.FC<EditTablePageProps> = ({ state }) => {
           <MigrationPreviewDialog
             preview={migrationPreview.preview}
             dateFormat={migrationPreview.dateFormat}
+            error={migrationError}
+            saving={savingMigration}
             onDateFormatChange={(fmt: string) => {
+              if (savingMigration) return;
+              setMigrationError(null);
               setMigrationPreview(prev => {
                 if (!prev) return prev;
                 // Recompute preview with new dateFormat
@@ -1527,19 +1583,31 @@ export const EditTablePage: React.FC<EditTablePageProps> = ({ state }) => {
                 return { ...prev, dateFormat: fmt, preview };
               });
             }}
-            onConfirm={() => {
+            onConfirm={async () => {
               const { colIndex, newType, refUpdates } = migrationPreview;
               const dateFormat = migrationPreview.dateFormat;
-              applyMigrationNow(colIndex, newType, refUpdates!, dateFormat);
-              setMigrationPreview(null);
-              if (newType === 'reference') {
-                requestAnimationFrame(() => setRefDialogCol(colIndex));
-              }
-              if (newType === 'list') {
-                requestAnimationFrame(() => setListDialogCol(colIndex));
+              setMigrationError(null);
+              setSavingMigration(true);
+              try {
+                await applyMigrationNow(colIndex, newType, refUpdates!, dateFormat);
+                setMigrationPreview(null);
+                if (newType === 'reference') {
+                  requestAnimationFrame(() => setRefDialogCol(colIndex));
+                }
+                if (newType === 'list') {
+                  requestAnimationFrame(() => setListDialogCol(colIndex));
+                }
+              } catch (err) {
+                setMigrationError(err instanceof Error ? err.message : 'Could not save the converted values');
+              } finally {
+                setSavingMigration(false);
               }
             }}
-            onCancel={() => setMigrationPreview(null)}
+            onCancel={() => {
+              if (savingMigration) return;
+              setMigrationError(null);
+              setMigrationPreview(null);
+            }}
           />
         )}
 
@@ -2094,19 +2162,18 @@ const MigrationsToolsDialog: React.FC<{
 const MigrationPreviewDialog: React.FC<{
   preview: MigrationPreview;
   dateFormat?: string;
+  error?: string | null;
+  saving?: boolean;
   onDateFormatChange?: (fmt: string) => void;
-  onConfirm: () => void;
+  onConfirm: () => void | Promise<void>;
   onCancel: () => void;
-}> = ({ preview, dateFormat, onDateFormatChange, onConfirm, onCancel }) => {
+}> = ({ preview, dateFormat, error, saving, onDateFormatChange, onConfirm, onCancel }) => {
   const fromLabel = typeOptions.find(o => o.value === preview.fromType)?.label ?? preview.fromType;
   const toLabel = typeOptions.find(o => o.value === preview.toType)?.label ?? preview.toType;
 
   const needsDateFormat = preview.fromType === 'text' && (preview.toType === 'date' || preview.toType === 'datetime');
 
-  type OptionType = { value: string; label: string };
-
-  const dateFormatOptions: OptionType[] = DATE_FORMATS.filter((f: any) => f.value !== 'auto').map((f: any) => ({ value: f.value, label: f.label }));
-  const selectedDateFormat = dateFormatOptions.find((o: OptionType) => o.value === dateFormat) ?? null;
+  const dateFormatOptions = getDateFormatPresets(preview.toType === 'datetime');
 
   return (
     <div className="app-dialog-overlay" onClick={onCancel}>
@@ -2131,16 +2198,13 @@ const MigrationPreviewDialog: React.FC<{
         {/* Date format selection dropdown */}
         {needsDateFormat && (
           <div style={{ marginBottom: 14 }}>
-            <label className="app-dialog-label" style={{ marginBottom: 4 }}>
-              Select date format for conversion
-            </label>
-            <Select<OptionType>
+            <FormatField
+              label="Date format for conversion"
+              value={dateFormatInputValue(dateFormat)}
               options={dateFormatOptions}
-              value={selectedDateFormat}
-              onChange={opt => onDateFormatChange?.(opt?.value ?? '')}
-              styles={selectStyles}
-              placeholder="Choose date format..."
-              isClearable={false}
+              onChange={value => onDateFormatChange?.(value)}
+              placeholder="%Y-%m-%d"
+              defaultLabel=""
             />
           </div>
         )}
@@ -2184,6 +2248,7 @@ const MigrationPreviewDialog: React.FC<{
           </div>
         )}
 
+        {error && <div className="edit-table-error" role="alert">{error}</div>}
         <div className="app-dialog-actions">
           <button className="app-dialog-btn app-dialog-btn-secondary" onClick={onCancel}>
             Cancel
@@ -2191,9 +2256,9 @@ const MigrationPreviewDialog: React.FC<{
           <button
             className="app-dialog-btn app-dialog-btn-primary"
             onClick={onConfirm}
-            disabled={needsDateFormat && !dateFormat}
+            disabled={saving || (needsDateFormat && !dateFormat)}
           >
-            {preview.errorCount > 0 ? `Convert (${preview.errorCount} will be cleared)` : 'Convert'}
+            {saving ? 'Saving…' : preview.errorCount > 0 ? `Convert (${preview.errorCount} will be cleared)` : 'Convert'}
           </button>
         </div>
       </div>

@@ -50,13 +50,13 @@ export async function restoreBackupTable(
     const columnStatements = columns.map((col, index) =>
       db.prepare(
         `INSERT INTO _columns (table_id, name, display_name, type, display_order, width, ref_table,
-         ref_display, ref_search, expression, show_in_grid, list_of, default_value)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         ref_display, ref_search, expression, show_in_grid, list_of, default_value, display_format)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).bind(
         tableId, col.name.trim(), col.displayName || null, col.type, index, col.width ?? null,
         col.refTable || null, col.refDisplayColumns ? JSON.stringify(col.refDisplayColumns) : null,
         col.refSearchColumns ? JSON.stringify(col.refSearchColumns) : null, col.expression || null,
-        col.showInGrid ? 1 : 0, col.listOf || null, col.defaultValue ?? null,
+        col.showInGrid ? 1 : 0, col.listOf || null, col.defaultValue ?? null, col.displayFormat ?? null,
       ),
     );
     const physicalColumns = columns.filter(col => col.type !== 'calculated').map(col => col.name.trim());

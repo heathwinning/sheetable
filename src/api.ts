@@ -113,6 +113,7 @@ interface ApiTable {
     showInGrid?: boolean;
     listOf?: string;
     defaultValue?: string;
+    displayFormat?: string;
   }[];
 }
 
@@ -130,6 +131,7 @@ export async function listTables(bookId: string): Promise<TableSchema[]> {
       showInGrid: c.showInGrid,
       listOf: c.listOf as import('./types').ListItemType | undefined,
       defaultValue: c.defaultValue,
+      displayFormat: c.displayFormat,
     }));
     // Migrate legacy calculatedColumns into the columns array
     const legacyCalcCols = (t.calculatedColumns ?? []).map(calc => ({
@@ -170,6 +172,7 @@ export async function createTable(bookId: string, schema: TableSchema, rows?: Ro
         showInGrid: c.showInGrid,
         listOf: c.listOf,
         defaultValue: c.defaultValue,
+        displayFormat: c.displayFormat,
       })),
       uniqueKeys: schema.uniqueKeys,
       defaultSort: schema.defaultSort,
@@ -201,7 +204,12 @@ export async function deleteTable(bookId: string, name: string): Promise<void> {
   await request(`/books/${bookId}/tables/${encodeURIComponent(name)}`, { method: 'DELETE' });
 }
 
-export async function updateTableSchema(bookId: string, name: string, schema: TableSchema): Promise<void> {
+export interface ColumnValueMigration {
+  columnName: string;
+  rows: { rowId: string; value: string }[];
+}
+
+export async function updateTableSchema(bookId: string, name: string, schema: TableSchema, migration?: ColumnValueMigration): Promise<void> {
   await request(`/books/${bookId}/tables/${encodeURIComponent(name)}/schema`, {
     method: 'PUT',
     body: JSON.stringify({
@@ -217,11 +225,13 @@ export async function updateTableSchema(bookId: string, name: string, schema: Ta
         showInGrid: c.showInGrid,
         listOf: c.listOf,
         defaultValue: c.defaultValue,
+        displayFormat: c.displayFormat,
       })),
       uniqueKeys: schema.uniqueKeys,
       defaultSort: schema.defaultSort,
       draftRowPosition: schema.draftRowPosition,
       calculatedColumns: undefined,
+      ...(migration ? { columnValueMigration: migration } : {}),
     }),
   });
 }

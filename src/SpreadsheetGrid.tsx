@@ -20,6 +20,7 @@ import { ImageCellRenderer, useImageDialog } from './ImageCell';
 import { normalizeTemporalString, parseTemporalUnknown, formatDateCanonical, formatDateTimeCanonical } from './dateFormat';
 import { sharedDefaultColDef } from './gridDefaults';
 import { parseClipboardText } from './csv';
+import { getColumnDisplayFormat } from './columnDisplayFormat';
 
 const DRAFT_ROW_ID = '_draft';
 const isDraftRowId = (rowId: unknown): rowId is string =>
@@ -872,6 +873,12 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
         def.filter = 'agTextColumnFilter';
       }
 
+      const displayFormat = getColumnDisplayFormat(col.type, col.displayFormat);
+      if (displayFormat) {
+        def.valueFormatter = params => displayFormat(String(params.value ?? ''));
+        def.useValueFormatterForExport = false;
+      }
+
       // Bool columns: use a select dropdown
       if (col.type === 'bool') {
         def.cellEditor = 'agSelectCellEditor';
@@ -1006,11 +1013,14 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     // Append read-only calculated columns (showInGrid === true)
     for (const calc of schema.columns.filter(c => c.type === 'calculated' && c.showInGrid)) {
       if (!calc.expression) continue;
+      const displayFormat = getColumnDisplayFormat(calc.type, calc.displayFormat);
       cols.push({
         field: `__calc__${calc.name}`,
         headerName: calc.displayName || calc.name,
         editable: false,
         suppressMovable: true,
+        valueFormatter: displayFormat && (params => displayFormat(String(params.value ?? ''))),
+        useValueFormatterForExport: false,
         valueGetter: (params) => {
           if (!params.data || isDraftRowId(params.data[INTERNAL_ROW_ID])) return '';
           const result = resolveCalculatedValue(schema.name, params.data, calc.name);

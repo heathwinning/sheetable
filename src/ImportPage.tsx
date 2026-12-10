@@ -10,87 +10,16 @@ import * as api from './api';
 import { useAlert } from './DialogProvider';
 import { slugify } from './EditTablePage';
 import { AgGridReact } from 'ag-grid-react';
+import type { CustomCellEditorProps } from 'ag-grid-react';
 import { AllCommunityModule, themeQuartz } from 'ag-grid-community';
 import type { ColDef } from 'ag-grid-community';
 import { sharedDefaultColDef } from './gridDefaults';
+import FormatField from './FormatField';
+import { DATE_FORMATS, dateFormatInputValue, getDateFormatPresets, parseDateFormat } from './dateFormatsList';
 
 interface ImportPageProps {
   state: UseAppStateReturn;
 }
-
-// Date format patterns for parsing
-const DATE_FORMATS: { value: string; label: string; parse: (s: string) => string | null }[] = [
-  {
-    value: 'yyyy-mm-dd',
-    label: 'YYYY-MM-DD (2026-04-03)',
-    parse: (s) => {
-      const m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
-      return m ? `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` : null;
-    },
-  },
-  {
-    value: 'dd/mm/yyyy',
-    label: 'DD/MM/YYYY (03/04/2026)',
-    parse: (s) => {
-      const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-      return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : null;
-    },
-  },
-  {
-    value: 'mm/dd/yyyy',
-    label: 'MM/DD/YYYY (04/03/2026)',
-    parse: (s) => {
-      const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-      return m ? `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}` : null;
-    },
-  },
-  {
-    value: 'dd-mm-yyyy',
-    label: 'DD-MM-YYYY (03-04-2026)',
-    parse: (s) => {
-      const m = s.match(/^(\d{1,2})-(\d{1,2})-(\d{4})$/);
-      return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : null;
-    },
-  },
-  {
-    value: 'dd.mm.yyyy',
-    label: 'DD.MM.YYYY (03.04.2026)',
-    parse: (s) => {
-      const m = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
-      return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : null;
-    },
-  },
-  {
-    value: 'yyyy/mm/dd',
-    label: 'YYYY/MM/DD (2026/04/03)',
-    parse: (s) => {
-      const m = s.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/);
-      return m ? `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` : null;
-    },
-  },
-  {
-    value: 'd-mmm-yyyy',
-    label: 'D-Mon-YYYY (3-Apr-2026)',
-    parse: (s) => {
-      const months: Record<string, string> = { jan:'01',feb:'02',mar:'03',apr:'04',may:'05',jun:'06',jul:'07',aug:'08',sep:'09',oct:'10',nov:'11',dec:'12' };
-      const m = s.match(/^(\d{1,2})[- ](\w{3})[- ](\d{4})$/);
-      if (!m) return null;
-      const mon = months[m[2].toLowerCase()];
-      return mon ? `${m[3]}-${mon}-${m[1].padStart(2, '0')}` : null;
-    },
-  },
-  {
-    value: 'mmm-d-yyyy',
-    label: 'Mon D, YYYY (Apr 3, 2026)',
-    parse: (s) => {
-      const months: Record<string, string> = { jan:'01',feb:'02',mar:'03',apr:'04',may:'05',jun:'06',jul:'07',aug:'08',sep:'09',oct:'10',nov:'11',dec:'12' };
-      const m = s.match(/^(\w{3})[- ](\d{1,2}),?\s*(\d{4})$/);
-      if (!m) return null;
-      const mon = months[m[1].toLowerCase()];
-      return mon ? `${m[3]}-${mon}-${m[2].padStart(2, '0')}` : null;
-    },
-  },
-];
 
 interface ColumnMapping {
   sourceColumn: string;
@@ -127,6 +56,22 @@ interface NewTableColumn {
   refTable?: string;
   refSourceMappings?: { sourceColumn: string; refColumn: string }[];
   createMissing?: boolean;
+}
+
+function ImportDateFormatEditor({ data, value, onValueChange }: CustomCellEditorProps<NewTableColumn>) {
+  return (
+    <div className="format-field-popup">
+      <FormatField
+        label={`Date format for ${data.sourceColumn}`}
+        value={dateFormatInputValue(value)}
+        options={getDateFormatPresets(data.type === 'datetime')}
+        onChange={onValueChange}
+        placeholder="%Y-%m-%d"
+        defaultLabel="Source value"
+        autoFocus
+      />
+    </div>
+  );
 }
 
 // Detect a date format from sample values.
@@ -588,24 +533,19 @@ export const ImportPage: React.FC<ImportPageProps> = ({ state }) => {
       field: 'dateFormat',
       flex: 2,
       minWidth: 140,
-      editable: false,
-      cellStyle: { overflow: 'visible' },
-      cellRenderer: (params: { data: NewTableColumn & { _idx: number } }) => {
-        if (params.data.type !== 'date' && params.data.type !== 'datetime') return null;
-        const fmtOptions = DATE_FORMATS.map(f => ({ value: f.value, label: f.label }));
-        return React.createElement('div', { style: { width: '100%', overflow: 'visible' } },
-          React.createElement(Select as React.ComponentType<any>, {
-            options: fmtOptions,
-            value: fmtOptions.find((o: { value: string }) => o.value === params.data.dateFormat) ?? null,
-            onChange: (opt: { value: string } | null) =>
-              updateNewTableColumn(params.data._idx, { dateFormat: opt?.value ?? 'yyyy-mm-dd' }),
-            styles: gridSelectStyles,
-            isClearable: false,
-          }),
-        );
+      editable: params => params.data.type === 'date' || params.data.type === 'datetime',
+      cellEditor: ImportDateFormatEditor,
+      cellEditorPopup: true,
+      cellEditorPopupPosition: 'under',
+      valueFormatter: params => dateFormatInputValue(params.value),
+      valueSetter: params => {
+        const dateFormat = params.newValue ?? '';
+        if (dateFormat === params.oldValue) return false;
+        updateNewTableColumn(params.data._idx, { dateFormat });
+        return true;
       },
     },
-  ], [updateNewTableColumn, sourceRows, sourceHeaders, newTableColumns]);
+  ], [updateNewTableColumn, sourceRows, sourceHeaders]);
 
   // Resolve a reference to a _rowId by matching multiple source→ref column pairs
   const resolveReference = useCallback(
@@ -742,16 +682,6 @@ export const ImportPage: React.FC<ImportPageProps> = ({ state }) => {
     pendingRefInserts.current.clear();
   }, [state.activeBookId]);
 
-  // Parse a date value using selected format
-  const parseDate = useCallback(
-    (value: string, formatId: string): string | null => {
-      const fmt = DATE_FORMATS.find(f => f.value === formatId);
-      if (!fmt) return value;
-      return fmt.parse(value.trim());
-    },
-    [],
-  );
-
   // Execute import
   const handleImport = useCallback(async () => {
     pendingRefInserts.current.clear();
@@ -869,13 +799,13 @@ export const ImportPage: React.FC<ImportPageProps> = ({ state }) => {
 
           // Date parsing
           if ((schemaCol.type === 'date' || schemaCol.type === 'datetime') && colDef.dateFormat && value) {
-            const parsed = parseDate(value, colDef.dateFormat);
+            const parsed = parseDateFormat(value, colDef.dateFormat);
             if (parsed === null) {
               errors.push(`Row ${i + 1}: Could not parse date "${value}" for column "${schemaCol.name}"`);
               skipRow = true;
               break;
             }
-            value = parsed;
+            value = schemaCol.type === 'date' ? parsed.split('T')[0] : parsed;
           }
 
           newRow[colDef.name.trim()] = value;
@@ -977,13 +907,13 @@ export const ImportPage: React.FC<ImportPageProps> = ({ state }) => {
 
         // Date parsing
         if ((col.type === 'date' || col.type === 'datetime') && mapping.dateFormat && value) {
-          const parsed = parseDate(value, mapping.dateFormat);
+          const parsed = parseDateFormat(value, mapping.dateFormat);
           if (parsed === null) {
             errors.push(`Row ${i + 1}: Could not parse date "${value}" for column "${col.name}"`);
             skipRow = true;
             break;
           }
-          value = parsed;
+          value = col.type === 'date' ? parsed.split('T')[0] : parsed;
         }
 
         newRow[mapping.targetColumn] = value;
@@ -1026,7 +956,7 @@ export const ImportPage: React.FC<ImportPageProps> = ({ state }) => {
     if (validRows.length > 0) {
       navigate(toBookPath(`/table/${encodeURIComponent(tableId)}`));
     }
-  }, [tableId, schema, mappings, sourceRows, sourceHeaders, state, parseDate, resolveReference, createMissingReferences, flushPendingRefInserts, isNewTable, newTableName, newTableColumns, showAlert, navigate, toBookPath, stripWhitespace]);
+  }, [tableId, schema, mappings, sourceRows, sourceHeaders, state, resolveReference, createMissingReferences, flushPendingRefInserts, isNewTable, newTableName, newTableColumns, showAlert, navigate, toBookPath, stripWhitespace]);
 
   // For existing table mode, require valid table  
   if (!isNewTable && !schema) {
@@ -1293,14 +1223,14 @@ export const ImportPage: React.FC<ImportPageProps> = ({ state }) => {
                         </span>
                         <span className="import-mapping-cell import-mapping-cell-wide import-mapping-cell-options">
                           {isDate && (
-                            <Select
-                              options={DATE_FORMATS.map(f => ({ value: f.value, label: f.label }))}
-                              value={DATE_FORMATS.map(f => ({ value: f.value, label: f.label })).find(
-                                o => o.value === mapping.dateFormat
-                              )}
-                              onChange={(opt) => updateMapping(i, { dateFormat: opt?.value ?? 'yyyy-mm-dd' })}
-                              styles={selectStyles}
-                              isClearable={false}
+                            <FormatField
+                              label={`Date format for ${mapping.sourceColumn} (${targetCol.type})`}
+                              value={dateFormatInputValue(mapping.dateFormat)}
+                              options={getDateFormatPresets(targetCol.type === 'datetime')}
+                              onChange={value => updateMapping(i, { dateFormat: value })}
+                              placeholder="%Y-%m-%d"
+                              defaultLabel="Source value"
+                              compact
                             />
                           )}
                           {isRef && targetCol.refTable && (

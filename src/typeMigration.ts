@@ -1,5 +1,5 @@
 import type { ColumnType, Row } from './types';
-import { DATE_FORMATS } from './dateFormatsList';
+import { parseDateFormat } from './dateFormatsList';
 
 export interface ConversionResult {
   value: string;
@@ -104,11 +104,8 @@ export function convertValue(value: string, fromType: ColumnType, toType: Column
     }
     // text or other → date
     if (dateFormat) {
-      const fmt = DATE_FORMATS.find(f => f.value === dateFormat);
-      if (fmt) {
-        const parsed = fmt.parse(value);
-        if (parsed) return { value: parsed };
-      }
+      const parsed = parseDateFormat(value, dateFormat);
+      if (parsed) return { value: parsed.slice(0, 10).replaceAll('-', '/') };
       return { value: '', error: `"${value}" does not match selected format` };
     }
     return { value: '', error: `"${value}" cannot be parsed as a date` };
@@ -122,11 +119,8 @@ export function convertValue(value: string, fromType: ColumnType, toType: Column
       }
     }
     if (dateFormat) {
-      const fmt = DATE_FORMATS.find(f => f.value === dateFormat);
-      if (fmt) {
-        const parsed = fmt.parse(value);
-        if (parsed) return { value: parsed + 'T00:00' };
-      }
+      const parsed = parseDateFormat(value, dateFormat);
+      if (parsed) return { value: parsed.includes('T') ? parsed : parsed + 'T00:00' };
       return { value: '', error: `"${value}" does not match selected format` };
     }
     return { value: '', error: `"${value}" cannot be parsed as a datetime` };

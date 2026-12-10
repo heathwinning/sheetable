@@ -13,6 +13,7 @@ interface ColumnInput {
   showInGrid?: boolean;
   listOf?: string;
   defaultValue?: string;
+  displayFormat?: string;
 }
 
 interface SchemaBody {
@@ -21,6 +22,10 @@ interface SchemaBody {
   defaultSort?: { column: string; direction: string }[];
   draftRowPosition?: string;
   calculatedColumns?: { name: string; displayName?: string; expression: string }[];
+  columnValueMigration?: {
+    columnName: string;
+    rows: { rowId: string; value: string }[];
+  };
 }
 
 const VALID_TYPES = new Set(['text', 'integer', 'decimal', 'date', 'datetime', 'bool', 'reference', 'image', 'calculated', 'list']);
@@ -53,6 +58,10 @@ export const onRequestPut: PagesFunction<Env, 'bookId' | 'name', RequestData> = 
   if (!table) return error('Table not found', 404);
 
   const stmts: D1PreparedStatement[] = [];
+  const columnValueMigration = body.columnValueMigration;
+  if (columnValueMigration && !body.columns) {
+    return error('column value migration requires a schema update');
+  }
 
   // Update table-level settings
   stmts.push(
@@ -82,6 +91,24 @@ export const onRequestPut: PagesFunction<Env, 'bookId' | 'name', RequestData> = 
     const existingNames = new Set(existing.map(c => c.name).filter(name => name.toLowerCase() !== '_rowid'));
     const newNames = new Set(body.columns.map(c => c.name.trim()));
 
+    if (columnValueMigration) {
+      if (typeof columnValueMigration.columnName !== 'string') return error('invalid migration column');
+      const columnName = columnValueMigration.columnName.trim();
+      const target = body.columns.find(col => col.name.trim().toLowerCase() === columnName?.toLowerCase());
+      const existingActual = Array.from(existingNames).find(name => name.toLowerCase() === columnName?.toLowerCase());
+      if (!columnName || !target || (target.type !== 'date' && target.type !== 'datetime') || !existingActual) {
+        return error('column value migration must target an existing date or datetime column');
+      }
+      if (!Array.isArray(columnValueMigration.rows) || columnValueMigration.rows.some(row =>
+        !row || typeof row.rowId !== 'string' || !/^\d+$/.test(row.rowId) || typeof row.value !== 'string'
+      )) {
+        return error('invalid column value migration rows');
+      }
+      const rowIds = columnValueMigration.rows.map(row => row.rowId);
+      if (new Set(rowIds).size !== rowIds.length) return error('duplicate row in column value migration');
+      columnValueMigration.columnName = target.name.trim();
+    }
+
     // Delete removed columns
     stmts.push(
       context.env.DB.prepare('DELETE FROM _columns WHERE table_id = ?').bind(table.id)
@@ -92,8 +119,8 @@ export const onRequestPut: PagesFunction<Env, 'bookId' | 'name', RequestData> = 
       const col = body.columns[i];
       stmts.push(
         context.env.DB.prepare(
-          `INSERT INTO _columns (table_id, name, display_name, type, display_order, width, ref_table, ref_display, ref_search, expression, show_in_grid, list_of, default_value)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO _columns (table_id, name, display_name, type, display_order, width, ref_table, ref_display, ref_search, expression, show_in_grid, list_of, default_value, display_format)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).bind(
           table.id,
           col.name.trim(),
@@ -108,6 +135,7 @@ export const onRequestPut: PagesFunction<Env, 'bookId' | 'name', RequestData> = 
           col.showInGrid ? 1 : 0,
           col.listOf || null,
           col.defaultValue || null,
+          col.displayFormat || null,
         )
       );
     }
@@ -146,6 +174,16 @@ export const onRequestPut: PagesFunction<Env, 'bookId' | 'name', RequestData> = 
           context.env.DB.prepare(`ALTER TABLE t_${table.id} DROP COLUMN "${existingName}"`)
         );
       }
+    }
+
+    if (columnValueMigration?.rows.length) {
+      // Keep converted values in the same D1 batch as the schema metadata update.
+      stmts.push(context.env.DB.prepare(
+        `UPDATE t_${table.id} AS target
+         SET "${columnValueMigration.columnName}" = json_extract(updates.value, '$.value')
+         FROM json_each(?) AS updates
+         WHERE target."_rowId" = CAST(json_extract(updates.value, '$.rowId') AS INTEGER)`
+      ).bind(JSON.stringify(columnValueMigration.rows)));
     }
   }
 

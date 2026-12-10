@@ -34,6 +34,8 @@ export interface ColumnDef {
   name: string;
   displayName?: string;
   type: ColumnType;
+  /** Display template. Older columns may store a preset key. */
+  displayFormat?: string;
   width?: number;
   /** When true, the column keeps a fixed width and truncates long content with ellipsis rather than auto-fitted. */
   truncate?: boolean;
@@ -142,8 +144,7 @@ export interface ChartConfig {
   tableRowDimSort?: ('asc' | 'desc' | 'none')[];
   /** Per-dimension sort for table column dimensions. Each entry is 'asc', 'desc', or 'none'. */
   tableColDimSort?: ('asc' | 'desc' | 'none')[];
-  /** Handlebars template for display. Variables: `value` (the aggregated number), `date`, row fields.
-   *  Supports {{dateFormat date 'MMM D, YYYY'}}. e.g. "{{value}} kg" */
+  /** D3 display template for the aggregated value. For example, "{value:,.2f} kg". */
   valueFormat?: string;
   /** @deprecated use valueCalc / valueFormat */
   yModifier?: ColumnModifier;

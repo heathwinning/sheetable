@@ -12,6 +12,7 @@ export interface BackupColumn {
   showInGrid?: boolean;
   listOf?: string;
   defaultValue?: string;
+  displayFormat?: string;
 }
 
 interface ExportTableSchema {

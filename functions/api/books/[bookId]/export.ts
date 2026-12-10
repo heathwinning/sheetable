@@ -186,14 +186,14 @@ export async function gatherExportPayload(env: Env, bookId: string): Promise<Bac
 
   // Get all columns for all tables in this book
   const { results: allCols } = await db.prepare(
-    `SELECT c.table_id, c.name, c.display_name, c.type, c.width, c.ref_table, c.ref_display, c.ref_search, c.expression, c.show_in_grid, c.list_of, c.default_value
+    `SELECT c.table_id, c.name, c.display_name, c.type, c.width, c.ref_table, c.ref_display, c.ref_search, c.expression, c.show_in_grid, c.list_of, c.default_value, c.display_format
      FROM _columns c JOIN _tables t ON t.id = c.table_id
      WHERE t.book_id = ? AND t.restore_pending = 0 ORDER BY c.display_order`
   ).bind(bookId).all<{
     table_id: number; name: string; display_name: string | null;
     type: string; width: number | null; ref_table: string | null;
     ref_display: string | null; ref_search: string | null;
-    expression: string | null; show_in_grid: number | null; list_of: string | null; default_value: string | null;
+    expression: string | null; show_in_grid: number | null; list_of: string | null; default_value: string | null; display_format: string | null;
   }>();
 
   // Group columns by table
@@ -240,6 +240,7 @@ export async function gatherExportPayload(env: Env, bookId: string): Promise<Bac
         showInGrid: c.show_in_grid ? true : undefined,
         listOf: c.list_of || undefined,
         defaultValue: c.default_value ?? undefined,
+        displayFormat: c.display_format ?? undefined,
       })),
       uniqueKeys: dbTable ? JSON.parse(dbTable.unique_keys) as string[] : [],
       defaultSort: dbTable?.default_sort ? JSON.parse(dbTable.default_sort) : undefined,

@@ -68,7 +68,7 @@ export interface UseAppStateReturn {
   reorderViewsTo: (ids: string[]) => void;
   sortedSheets: SheetOrderEntry[];
   reorderAllSheetsTo: (items: SheetOrderEntry[]) => void;
-  updateSchema: (tableId: string, schema: TableSchema) => Promise<void>;
+  updateSchema: (tableId: string, schema: TableSchema, migration?: api.ColumnValueMigration) => Promise<void>;
 
   // Row operations
   applyEdit: (tableId: string, rowIndex: number, columnName: string, newValue: string) => ValidationError[];
@@ -906,11 +906,13 @@ export function useAppState(): UseAppStateReturn {
     });
   }, [activeBookId]);
 
-  const doUpdateSchema = useCallback(async (tableId: string, schema: TableSchema) => {
+  const doUpdateSchema = useCallback(async (tableId: string, schema: TableSchema, migration?: api.ColumnValueMigration) => {
     if (!activeBookId) return;
 
     const oldSchema = schemasRef.current.get(tableId);
     const rows = rowsRef.current.get(tableId);
+
+    if (migration) await api.updateTableSchema(activeBookId, tableId, schema, migration);
 
     if (rows && oldSchema) {
       const oldCols = new Set(oldSchema.columns.map(c => c.name));
@@ -925,8 +927,16 @@ export function useAppState(): UseAppStateReturn {
       }
     }
 
+    if (rows && migration) {
+      const valuesByRowId = new Map(migration.rows.map(update => [update.rowId, update.value]));
+      for (const row of rows) {
+        const value = valuesByRowId.get(row[INTERNAL_ROW_ID]);
+        if (value !== undefined) row[migration.columnName] = value;
+      }
+    }
+
     schemasRef.current.set(tableId, schema);
-    await api.updateTableSchema(activeBookId, tableId, schema);
+    if (!migration) await api.updateTableSchema(activeBookId, tableId, schema);
     bump();
   }, [activeBookId, bump]);
 

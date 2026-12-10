@@ -75,7 +75,7 @@ function getDateFormat(spec: string): (d: Date) => string {
 // Format spec starting with % → d3-time-format (date).
 // Anything else → d3-format (number).
 
-function applyTemplate(tpl: string, ctx: Record<string, unknown>): string {
+export function applyValueFormat(tpl: string, ctx: Record<string, unknown>): string {
   return tpl.replace(/\{(\w+)(?::([^}]*))?\}/g, (_, name: string, spec: string | undefined) => {
     const val = ctx[name];
     if (val === undefined || val === null) return '';
@@ -138,7 +138,7 @@ export function applyChartValueFormat(
 
   if (valueFormat) {
     const ctx: Record<string, unknown> = { value: calculated, ...rowCtx };
-    try { return applyTemplate(valueFormat, ctx); }
+    try { return applyValueFormat(valueFormat, ctx); }
     catch { return String(calculated); }
   }
 

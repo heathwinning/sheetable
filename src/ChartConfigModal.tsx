@@ -1,51 +1,14 @@
 import { useCallback, useId, useRef, useState } from 'react';
 import type { FC } from 'react';
 import Select from './Select';
+import FormatField from './FormatField';
 import { formatChartRateSpan, getChartRollingWindow, getChartYTransform, getRateXAxisKind, hasChartAxes } from './chartData';
 import { getChartRangeKind, getSavedChartFilters } from './chartFilters';
 import { ChartRateConfig, type ChartRateMode } from './ChartRateConfig';
 import { ColumnExpressionSelect } from './ColumnExpressionSelect';
+import { getColumnFormatPresets, previewColumnDisplayFormat } from './columnDisplayFormat';
 import { dialogSelectStyles } from './selectStyles';
 import type { AggregateFunc, ChartConfig, ChartFilterConfig, ChartFilterType, ChartType } from './types';
-
-const FORMAT_HINT_ROWS: { tpl: string; desc: string }[] = [
-  { tpl: '{value}',        desc: 'Raw number' },
-  { tpl: '{value:.2f}',    desc: '2 decimal places  →  3.14' },
-  { tpl: '{value:,.2f}',   desc: 'Thousands + 2 decimals  →  1,234.56' },
-  { tpl: '{value:,}',      desc: 'Thousands separator  →  1,235' },
-  { tpl: '{value:.2%}',    desc: 'Percentage  →  12.35%' },
-  { tpl: '{value:.2s}',    desc: 'SI prefix  →  1.23k / 4.56M' },
-  { tpl: '{value} km',     desc: 'Append a unit' },
-  { tpl: '${value:,.2f}',  desc: 'Currency  →  $1,234.56' },
-];
-
-const FormatHint: FC = () => {
-  const [open, setOpen] = useState(false);
-  return (
-    <div style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen(o => !o)}
-        style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: 'var(--color-text-muted)', fontSize: 11, textDecoration: 'underline dotted' }}
-      >
-        {open ? 'Hide examples' : 'Show format examples'}
-      </button>
-      {open && (
-        <table style={{ marginTop: 6, borderCollapse: 'collapse', width: '100%' }}>
-          <tbody>
-            {FORMAT_HINT_ROWS.map(r => (
-              <tr key={r.tpl}>
-                <td style={{ fontFamily: 'monospace', paddingRight: 12, paddingBottom: 2, whiteSpace: 'nowrap' }}>{r.tpl}</td>
-                <td style={{ paddingBottom: 2, color: 'var(--color-text-muted)' }}>{r.desc}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-    </div>
-  );
-};
 
 const CHART_TYPE_OPTIONS = [
   { value: 'bar', label: 'Bar' },
@@ -412,15 +375,14 @@ export const ChartConfigModal: FC<{
             )}
             {showValueFormat && (
               <div className="chart-config-field">
-                <label className="app-dialog-label" htmlFor={id + '-format'}>Value display format</label>
-                <input
-                  id={id + '-format'}
-                  className="app-dialog-input chart-config-format-input"
+                <FormatField
+                  label="Value display format"
                   value={draft.valueFormat ?? ''}
-                  onChange={e => set('valueFormat', e.target.value || undefined)}
+                  options={getColumnFormatPresets('decimal')}
+                  onChange={value => set('valueFormat', value || undefined)}
                   placeholder="e.g. {value:,.2f} or ${value:,.0f}"
+                  preview={previewColumnDisplayFormat('decimal', draft.valueFormat ?? '')}
                 />
-                <FormatHint />
               </div>
             )}
           </section>

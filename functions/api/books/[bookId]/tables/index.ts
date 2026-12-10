@@ -13,6 +13,7 @@ interface ColumnInput {
   showInGrid?: boolean;
   listOf?: string;
   defaultValue?: string;
+  displayFormat?: string;
 }
 
 interface CreateTableBody {
@@ -35,7 +36,7 @@ export const onRequestGet: PagesFunction<Env, 'bookId', RequestData> = async (co
   ).bind(bookId).all<{ id: number; name: string; display_order: number; unique_keys: string; default_sort: string | null; draft_position: string; calculated_columns: string | null }>();
 
   const { results: allCols } = await context.env.DB.prepare(
-    `SELECT c.table_id, c.name, c.display_name, c.type, c.display_order, c.width, c.ref_table, c.ref_display, c.ref_search, c.expression, c.show_in_grid, c.list_of, c.default_value
+    `SELECT c.table_id, c.name, c.display_name, c.type, c.display_order, c.width, c.ref_table, c.ref_display, c.ref_search, c.expression, c.show_in_grid, c.list_of, c.default_value, c.display_format
      FROM _columns c
      JOIN _tables t ON t.id = c.table_id
      WHERE t.book_id = ? AND t.restore_pending = 0
@@ -68,6 +69,7 @@ export const onRequestGet: PagesFunction<Env, 'bookId', RequestData> = async (co
       showInGrid: c.show_in_grid ? true : undefined,
       listOf: (c.list_of as string | null) ?? undefined,
       defaultValue: (c.default_value as string | null) ?? undefined,
+      displayFormat: (c.display_format as string | null) ?? undefined,
     })),
   }));
 
@@ -114,8 +116,8 @@ export const onRequestPost: PagesFunction<Env, 'bookId', RequestData> = async (c
   // Insert column definitions
   const colStmts: D1PreparedStatement[] = body.columns.map((col, i) =>
     context.env.DB.prepare(
-      `INSERT INTO _columns (table_id, name, display_name, type, display_order, width, ref_table, ref_display, ref_search, expression, show_in_grid, list_of, default_value)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO _columns (table_id, name, display_name, type, display_order, width, ref_table, ref_display, ref_search, expression, show_in_grid, list_of, default_value, display_format)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(
       tableId,
       col.name.trim(),
@@ -130,6 +132,7 @@ export const onRequestPost: PagesFunction<Env, 'bookId', RequestData> = async (c
       col.showInGrid ? 1 : 0,
       col.listOf || null,
       col.defaultValue || null,
+      col.displayFormat || null,
     )
   );
 

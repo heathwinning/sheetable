@@ -537,6 +537,22 @@ body {
   @apply border-primary;
   box-shadow: 0 0 0 2px rgba(66, 99, 235, 0.15);
 }
+.format-field { display: grid; gap: 4px; min-width: 0; }
+.format-field-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 9.5rem) minmax(0, 1fr);
+  gap: 6px;
+}
+.format-field .app-dialog-input { margin: 0; min-width: 0; }
+.format-field-template { font-family: monospace; }
+.format-field-preview { @apply text-xs text-text-muted; overflow-wrap: anywhere; }
+.format-field-preview output { margin-inline-start: 4px; color: var(--color-text); }
+.format-field-compact .format-field-controls { grid-template-columns: minmax(0, 42%) minmax(0, 1fr); }
+.format-field-compact :is(.app-dialog-input, .app-dialog-select) { padding: 3px 5px; font-size: 12px; }
+.format-field-popup {
+  @apply bg-surface border border-border rounded-md p-2 shadow-lg;
+  width: min(370px, calc(100vw - 16px));
+}
 .app-dialog-actions { @apply flex justify-end gap-2; }
 .app-dialog-btn {
   @apply py-2 px-4 border-none rounded-md cursor-pointer text-[13px] font-medium;
@@ -1290,7 +1306,6 @@ body {
 .chart-config-hint { color: var(--color-text-muted); font-weight: 400; }
 .chart-config-checkbox { display: flex; align-items: center; gap: 8px; font-size: 14px; }
 .chart-config-hint { margin: 0; font-size: 12px; }
-.chart-config-format-input { font-family: monospace; }
 .chart-config-filters-header {
   display: flex;
   flex-wrap: wrap;
