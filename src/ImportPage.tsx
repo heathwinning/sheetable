@@ -10,11 +10,10 @@ import * as api from './api';
 import { useAlert } from './DialogProvider';
 import { slugify } from './EditTablePage';
 import { AgGridReact } from 'ag-grid-react';
-import type { CustomCellEditorProps } from 'ag-grid-react';
 import { AllCommunityModule, themeQuartz } from 'ag-grid-community';
 import type { ColDef } from 'ag-grid-community';
 import { sharedDefaultColDef } from './gridDefaults';
-import FormatField from './FormatField';
+import FormatField, { FormatPresetSelect } from './FormatField';
 import { DATE_FORMATS, dateFormatInputValue, getDateFormatPresets, parseDateFormat } from './dateFormatsList';
 
 interface ImportPageProps {
@@ -56,22 +55,6 @@ interface NewTableColumn {
   refTable?: string;
   refSourceMappings?: { sourceColumn: string; refColumn: string }[];
   createMissing?: boolean;
-}
-
-function ImportDateFormatEditor({ data, value, onValueChange }: CustomCellEditorProps<NewTableColumn>) {
-  return (
-    <div className="format-field-popup">
-      <FormatField
-        label={`Date format for ${data.sourceColumn}`}
-        value={dateFormatInputValue(value)}
-        options={getDateFormatPresets(data.type === 'datetime')}
-        onChange={onValueChange}
-        placeholder="%Y-%m-%d"
-        defaultLabel="Source value"
-        autoFocus
-      />
-    </div>
-  );
 }
 
 // Detect a date format from sample values.
@@ -529,20 +512,41 @@ export const ImportPage: React.FC<ImportPageProps> = ({ state }) => {
       },
     },
     {
-      headerName: 'Options',
-      field: 'dateFormat',
+      headerName: 'Date Format',
+      colId: 'dateFormat',
       flex: 2,
       minWidth: 140,
       editable: params => params.data.type === 'date' || params.data.type === 'datetime',
-      cellEditor: ImportDateFormatEditor,
-      cellEditorPopup: true,
-      cellEditorPopupPosition: 'under',
-      valueFormatter: params => dateFormatInputValue(params.value),
+      cellEditor: 'agTextCellEditor',
+      cellClass: 'format-field-template',
+      valueGetter: params => dateFormatInputValue(params.data.dateFormat),
       valueSetter: params => {
         const dateFormat = params.newValue ?? '';
         if (dateFormat === params.oldValue) return false;
         updateNewTableColumn(params.data._idx, { dateFormat });
         return true;
+      },
+    },
+    {
+      headerName: 'Preset',
+      colId: 'dateFormatPreset',
+      valueGetter: params => dateFormatInputValue(params.data.dateFormat),
+      width: 124,
+      cellClass: 'format-preset-cell',
+      cellRendererParams: { suppressMouseEventHandling: () => true },
+      suppressKeyboardEvent: ({ event }) => event.target instanceof HTMLInputElement,
+      cellRenderer: ({ data, value }: { data: NewTableColumn & { _idx: number }; value: string }) => {
+        if (data.type !== 'date' && data.type !== 'datetime') return null;
+        return (
+          <FormatPresetSelect
+            label={`Date format preset for ${data.sourceColumn}`}
+            value={value}
+            options={getDateFormatPresets(data.type === 'datetime')}
+            onChange={dateFormat => updateNewTableColumn(data._idx, { dateFormat })}
+            defaultLabel="Source value"
+            compact
+          />
+        );
       },
     },
   ], [updateNewTableColumn, sourceRows, sourceHeaders]);

@@ -4,7 +4,7 @@ import { autoUpdate, flip, hide, shift, size, useFloating } from '@floating-ui/r
 import { useNavigate, useParams, useLocation } from 'react-router-dom';
 import Select from './Select';
 import { dialogSelectStyles } from './selectStyles';
-import FormatField from './FormatField';
+import FormatField, { FormatPresetSelect } from './FormatField';
 import { dateFormatInputValue, getDateFormatPresets } from './dateFormatsList';
 import type { ColumnDef, ColumnType, ListItemType, Row, TableSchema } from './types';
 import { INTERNAL_ROW_ID, typeOptions, listItemTypeOptions } from './types';
@@ -17,25 +17,8 @@ import type { CustomCellEditorProps } from 'ag-grid-react';
 import { previewMigration, applyMigration, previewExtract } from './typeMigration';
 import type { MigrationPreview } from './typeMigration';
 import { sharedDefaultColDef } from './gridDefaults';
-import { canKeepColumnFormat, getColumnFormatPresets, getColumnFormatTemplate, previewColumnDisplayFormat } from './columnDisplayFormat';
+import { canKeepColumnFormat, getColumnFormatPresets, getColumnFormatTemplate } from './columnDisplayFormat';
 import * as api from './api';
-
-function ColumnFormatEditor({ data, value, onValueChange }: CustomCellEditorProps<{ type: ColumnType }>) {
-  const template = value ?? '';
-  return (
-    <div className="format-field-popup">
-      <FormatField
-        label="Display format"
-        options={getColumnFormatPresets(data.type)}
-        value={template}
-        onChange={onValueChange}
-        placeholder="Default"
-        preview={previewColumnDisplayFormat(data.type, template)}
-        autoFocus
-      />
-    </div>
-  );
-}
 
 function TypeCellEditor({ value, onValueChange, stopEditing, data, onSameType }: CustomCellEditorProps & { onSameType?: (idx: number) => void }) {
   const listRef = useRef<HTMLDivElement>(null);
@@ -723,21 +706,37 @@ export const EditTablePage: React.FC<EditTablePageProps> = ({ state }) => {
       headerName: 'Format',
       field: 'displayFormat',
       flex: 2,
-      minWidth: 120,
+      minWidth: 145,
       editable: params => getColumnFormatPresets(params.data.type).length > 0,
-      cellEditor: ColumnFormatEditor,
-      cellEditorPopup: true,
-      cellEditorPopupPosition: 'under',
-      valueFormatter: params => {
-        const presets = getColumnFormatPresets(params.data.type);
-        const preset = presets.find(option => option.value === params.value);
-        return preset?.label ?? (params.value || (presets.length ? 'Default' : ''));
-      },
+      cellEditor: 'agTextCellEditor',
+      cellClass: 'format-field-template',
       valueSetter: (params: ValueSetterParams) => {
         const displayFormat = params.newValue || undefined;
         if (params.oldValue === (displayFormat ?? '')) return false;
         updateColumn(params.data._idx, { displayFormat });
         return true;
+      },
+    },
+    {
+      headerName: 'Preset',
+      colId: 'formatPreset',
+      valueGetter: params => params.data.displayFormat,
+      width: 124,
+      cellClass: 'format-preset-cell',
+      cellRendererParams: { suppressMouseEventHandling: () => true },
+      suppressKeyboardEvent: ({ event }) => event.target instanceof HTMLInputElement,
+      cellRenderer: ({ data, value }: { data: { _idx: number; type: ColumnType; name: string; displayName: string }; value: string }) => {
+        const options = getColumnFormatPresets(data.type);
+        if (!options.length) return null;
+        return (
+          <FormatPresetSelect
+            label={`Format preset for ${data.displayName || data.name || 'new column'}`}
+            value={value}
+            options={options}
+            onChange={format => updateColumn(data._idx, { displayFormat: format || undefined })}
+            compact
+          />
+        );
       },
     },
     {
@@ -1500,7 +1499,7 @@ export const EditTablePage: React.FC<EditTablePageProps> = ({ state }) => {
               rowDragManaged={true}
             />
           </div>
-          <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
             <button className="btn-secondary btn-sm" onClick={addColumn}>
               + Add Column
             </button>

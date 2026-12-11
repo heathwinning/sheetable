@@ -1,4 +1,6 @@
-import { useEffect, useId, useRef } from 'react';
+import { useId, useRef } from 'react';
+import Select from './Select';
+import { dialogSelectStyles, gridCellSelectStyles } from './selectStyles';
 
 interface FormatFieldProps {
   label: string;
@@ -9,38 +11,58 @@ interface FormatFieldProps {
   defaultLabel?: string;
   compact?: boolean;
   preview?: string;
-  autoFocus?: boolean;
+}
+
+interface FormatPresetSelectProps {
+  label: string;
+  value: string;
+  options: readonly { value: string; label: string }[];
+  onChange: (value: string) => void;
+  defaultLabel?: string;
+  compact?: boolean;
+}
+
+export function FormatPresetSelect({ label, value, options, onChange, defaultLabel = 'Default', compact }: FormatPresetSelectProps) {
+  const presetOptions = defaultLabel
+    ? [{ value: '', label: defaultLabel }, ...options]
+    : options;
+  const selected = presetOptions.find(option => option.value === value) ?? null;
+
+  return (
+    <Select<{ value: string; label: string }>
+      styles={compact ? gridCellSelectStyles : dialogSelectStyles}
+      aria-label={label}
+      value={selected}
+      options={presetOptions}
+      onChange={option => onChange(option?.value ?? '')}
+      placeholder="Presets"
+      isClearable={false}
+      isSearchable={false}
+    />
+  );
 }
 
 export default function FormatField({
-  label, value, options, onChange, placeholder, defaultLabel = 'Default', compact, preview, autoFocus,
+  label, value, options, onChange, placeholder, defaultLabel, compact, preview,
 }: FormatFieldProps) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
-  const selected = options.find(option => option.value === value)?.value
-    ?? (!value && defaultLabel ? '' : 'custom');
-
-  useEffect(() => {
-    if (autoFocus) input.current?.focus();
-  }, [autoFocus]);
 
   return (
     <div className={`format-field${compact ? ' format-field-compact' : ''}`}>
       <label className={compact ? 'sr-only' : 'app-dialog-label'} htmlFor={id}>{label}</label>
       <div className="format-field-controls">
-        <select
-          className="app-dialog-select"
-          aria-label={`${label} preset`}
-          value={selected}
-          onChange={event => {
-            onChange(event.target.value);
+        <FormatPresetSelect
+          label={`${label} preset`}
+          value={value}
+          options={options}
+          defaultLabel={defaultLabel}
+          compact={compact}
+          onChange={nextValue => {
+            onChange(nextValue);
             input.current?.focus();
           }}
-        >
-          <option value="custom" disabled>Presets</option>
-          {defaultLabel && <option value="">{defaultLabel}</option>}
-          {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-        </select>
+        />
         <input
           ref={input}
           id={id}

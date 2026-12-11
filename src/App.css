@@ -548,10 +548,12 @@ body {
 .format-field-preview { @apply text-xs text-text-muted; overflow-wrap: anywhere; }
 .format-field-preview output { margin-inline-start: 4px; color: var(--color-text); }
 .format-field-compact .format-field-controls { grid-template-columns: minmax(0, 42%) minmax(0, 1fr); }
-.format-field-compact :is(.app-dialog-input, .app-dialog-select) { padding: 3px 5px; font-size: 12px; }
-.format-field-popup {
-  @apply bg-surface border border-border rounded-md p-2 shadow-lg;
-  width: min(370px, calc(100vw - 16px));
+.format-field-compact .app-dialog-input { padding: 3px 5px; font-size: 12px; }
+.ag-cell.format-preset-cell { padding-inline: 2px; }
+.format-field-template input { font-family: inherit; }
+@media (max-width: 480px) {
+  .format-field-controls, .format-field-compact .format-field-controls { grid-template-columns: minmax(0, 1fr); }
+  .format-field .app-dialog-input, .ag-cell.format-field-template input { font-size: 16px; }
 }
 .app-dialog-actions { @apply flex justify-end gap-2; }
 .app-dialog-btn {
