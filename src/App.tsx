@@ -2,7 +2,7 @@ import type { SheetOrderEntry, SheetType } from '../shared/reportTypes';
 import React, { useState, useEffect, useRef, useMemo, useCallback, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { autoUpdate, flip, hide, offset, shift, size, useFloating } from '@floating-ui/react-dom';
-import { Routes, Route, useNavigate, useParams, Link, useLocation, Navigate, useSearchParams, matchPath } from 'react-router-dom';
+import { useMatches, useNavigate, useParams, Link, NavLink, useLocation, Navigate, Outlet, useOutletContext, useSearchParams } from 'react-router-dom';
 import { AgGridReact } from 'ag-grid-react';
 import { AllCommunityModule, themeQuartz } from 'ag-grid-community';
 import type { ColDef, RowDragEndEvent } from 'ag-grid-community';
@@ -12,6 +12,9 @@ import type { GridExportHandle } from './SpreadsheetGrid';
 import { GridExportButton } from './GridExportButton';
 import { useAlert, usePromptInput, useConfirm, useDialog } from './DialogProvider';
 import { useSheetRows } from './useSheetRows';
+import { useHistoryOverlay } from './useHistoryOverlay';
+import { useReturnTo } from './useReturnTo';
+import { bookHome, flowState, NEW_BOOK_PATH, withBook } from './navigation';
 import { downloadCsv, rowsToCSV } from './csv';
 import * as api from './api';
 import type { UseAppStateReturn } from './useAppState';
@@ -27,10 +30,12 @@ const ChartSheetPage = lazy(() => import('./ChartSheetPage').then(m => ({ defaul
 const ReportSheetPage = lazy(() => import('./ReportSheetPage'));
 const ImportPage = lazy(() => import('./ImportPage').then(m => ({ default: m.ImportPage })));
 
-const bookPrefix = (bookName?: string) => (bookName ? `/book/${encodeURIComponent(bookName)}` : '');
-const withBook = (bookName: string | undefined, suffix: string) => `${bookPrefix(bookName)}${suffix}`;
-
 const RESTORED_TABLE_NAME = /^(.+) \(restored from [^)]+\)(?: \(\d+\))?$/;
+
+type WorkbookContext = {
+  state: UseAppStateReturn;
+  gridExportRef: React.RefObject<GridExportHandle | null>;
+};
 
 const SheetRoute: React.FC<{
   state: UseAppStateReturn;
@@ -44,7 +49,7 @@ const SheetRoute: React.FC<{
   const roots = !routeReady ? [] : rows === 'all' ? state.tableIds : rows && table ? [table] : [];
   const rowData = useSheetRows(state, roots);
   const error = state.bookLoadError ?? rowData.error;
-  if (!routeReady && state.activeBookId && !state.books.some(book => book.name === bookId)) {
+  if (!routeReady && !state.booksLoading && !state.books.some(book => book.name === bookId)) {
     return <div className="empty-state-main">Workbook not found</div>;
   }
   if (error && routeReady) {
@@ -55,7 +60,7 @@ const SheetRoute: React.FC<{
       </div>
     );
   }
-  if (!routeReady || !state.bookReady || rowData.loading) {
+  if (state.booksLoading || !routeReady || !state.bookReady || rowData.loading) {
     return <div className="empty-state-main" role="status">Loading sheet…</div>;
   }
   return <React.Fragment key={state.activeBookId}>{children}</React.Fragment>;
@@ -89,6 +94,7 @@ const AddSheetMenu: React.FC<{ state: UseAppStateReturn; bookId?: string; onOpen
     ],
   });
   const navigate = useNavigate();
+  const origin = flowState(useLocation());
   const promptInput = usePromptInput();
 
   useEffect(() => {
@@ -154,7 +160,7 @@ const AddSheetMenu: React.FC<{ state: UseAppStateReturn; bookId?: string; onOpen
       // Navigate to new table creation, passing the pending view so EditTablePage
       // creates the view and redirects there after the table is saved.
       navigate(withBook(bookId, '/table/new'), {
-        state: { pendingView: { name: viewName, type: viewType }, tableName: viewName },
+        state: { ...origin, pendingView: { name: viewName, type: viewType }, tableName: viewName },
       });
       return;
     }
@@ -177,7 +183,7 @@ const AddSheetMenu: React.FC<{ state: UseAppStateReturn; bookId?: string; onOpen
           }}
           onClick={() => setOpen(false)}
         >
-          <Link className="add-sheet-option" to={withBook(bookId, '/table/new')}>
+          <Link className="add-sheet-option" to={withBook(bookId, '/table/new')} state={origin}>
             Spreadsheet
           </Link>
           <button className="add-sheet-option" onClick={addChart}>
@@ -186,7 +192,7 @@ const AddSheetMenu: React.FC<{ state: UseAppStateReturn; bookId?: string; onOpen
           <button className="add-sheet-option" onClick={() => { void addView(); }}>
             Calendar View
           </button>
-          <Link className="add-sheet-option" to={withBook(bookId, '/report/new')}>
+          <Link className="add-sheet-option" to={withBook(bookId, '/report/new')} state={origin}>
             Report
           </Link>
           <button
@@ -316,6 +322,7 @@ const ChartLayoutToggle: React.FC = () => {
 
 // --- Import Menu (dropdown combining import options) ---
 const ImportMenu: React.FC<{ bookId?: string; tableId: string }> = ({ bookId, tableId }) => {
+  const origin = flowState(useLocation());
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
@@ -340,10 +347,10 @@ const ImportMenu: React.FC<{ bookId?: string; tableId: string }> = ({ bookId, ta
       </button>
       {open && (
         <div className="header-action-dropdown" ref={menuRef} onClick={() => setOpen(false)}>
-          <Link className="header-action-dropdown-item" to={withBook(bookId, `/table/${encodeURIComponent(tableId)}/import`)}>
+          <Link className="header-action-dropdown-item" to={withBook(bookId, `/table/${encodeURIComponent(tableId)}/import`)} state={origin}>
             Import into "{tableId}"
           </Link>
-          <Link className="header-action-dropdown-item" to={withBook(bookId, '/import')}>
+          <Link className="header-action-dropdown-item" to={withBook(bookId, '/import')} state={origin}>
             Import as new table
           </Link>
         </div>
@@ -353,17 +360,40 @@ const ImportMenu: React.FC<{ bookId?: string; tableId: string }> = ({ bookId, ta
 };
 
 // --- Table View Page ---
-const TableViewPage: React.FC<{ state: UseAppStateReturn; gridExportRef: React.RefObject<GridExportHandle | null> }> = ({ state, gridExportRef }) => {
+const TableViewPage: React.FC<WorkbookContext> = ({ state, gridExportRef }) => {
   const { tableId, bookId } = useParams<{ tableId: string; bookId?: string }>();
+  const { key: locationKey } = useLocation();
   const showAlert = useAlert();
-  const [openRecordRow, setOpenRecordRow] = useState<Row | null>(null);
-  const [openRecordRowIndex, setOpenRecordRowIndex] = useState<number | null>(null);
-  const [createRefModalStack, setCreateRefModalStack] = useState<Array<{
+  const { value: record, open: openRecord, close: closeRecord } = useHistoryOverlay<{
+    bookId: string | null;
+    tableId: string;
+    rowId: string;
+  }>('spreadsheetRecord');
+
+  const activeSchema = tableId ? state.getSchema(tableId) : null;
+  const activeRows = tableId ? state.getRows(tableId) : [];
+  const recordId = record && record.bookId === state.activeBookId && record.tableId === tableId ? record.rowId : undefined;
+  const openRecordRow = recordId ? activeRows.find(row => row[INTERNAL_ROW_ID] === recordId) : undefined;
+
+  type ReferenceModal = {
     tableId: string;
     initialValues: Row;
-    existingRowIds: Set<string>;
     resolve: (rowId: string | null) => void;
-  }>>([]);
+  };
+  const referenceOwner = JSON.stringify([locationKey, state.activeBookId, tableId, openRecordRow && recordId]);
+  const [createReferences, setCreateReferences] = useState<{ owner: string; modals: ReferenceModal[] } | null>(null);
+  const createRefModalStack = createReferences?.owner === referenceOwner ? createReferences.modals : null;
+  const pendingReferences = useRef(new Set<ReferenceModal['resolve']>());
+
+  // A pending picker belongs to the current grid or card, which navigation can remove.
+  if (createReferences && createReferences.owner !== referenceOwner) setCreateReferences(null);
+  useEffect(() => {
+    const pending = pendingReferences.current;
+    return () => {
+      for (const resolve of pending) resolve(null);
+      pending.clear();
+    };
+  }, [referenceOwner]);
 
   // Sync URL param to active table
   useEffect(() => {
@@ -371,9 +401,6 @@ const TableViewPage: React.FC<{ state: UseAppStateReturn; gridExportRef: React.R
       state.setActiveTableId(tableId);
     }
   }, [tableId, state.tableIds]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const activeSchema = tableId ? state.getSchema(tableId) : null;
-  const activeRows = tableId ? state.getRows(tableId) : [];
 
   const buildReferenceInitialValues = useCallback((schema: TableSchema, seedText: string): Row => {
     const values: Row = { [INTERNAL_ROW_ID]: '' };
@@ -403,13 +430,13 @@ const TableViewPage: React.FC<{ state: UseAppStateReturn; gridExportRef: React.R
   }, []);
 
   const closeTopCreateReferenceModal = useCallback((createdRowId: string | null) => {
-    setCreateRefModalStack(prev => {
-      if (prev.length === 0) return prev;
-      // Call the promise resolver as a side effect; it does not trigger state changes itself
-      prev[prev.length - 1].resolve(createdRowId);
-      return prev.slice(0, -1);
-    });
-  }, []);
+    const modal = createRefModalStack?.at(-1);
+    if (!modal) return;
+    pendingReferences.current.delete(modal.resolve);
+    modal.resolve(createdRowId);
+    const remaining = createRefModalStack?.slice(0, -1) ?? [];
+    setCreateReferences(remaining.length ? { owner: referenceOwner, modals: remaining } : null);
+  }, [createRefModalStack, referenceOwner]);
 
   const openCreateReferenceRow = useCallback((refTable: string, seedText: string): Promise<string | null> => {
     const schema = state.getSchema(refTable);
@@ -417,48 +444,54 @@ const TableViewPage: React.FC<{ state: UseAppStateReturn; gridExportRef: React.R
       return Promise.resolve(null);
     }
 
-    const existingRowIds = new Set(state.getRows(refTable).map(row => row[INTERNAL_ROW_ID]));
     const initialValues = buildReferenceInitialValues(schema, seedText);
 
     return new Promise<string | null>((resolve) => {
-      setCreateRefModalStack(prev => [...prev, { tableId: refTable, initialValues, existingRowIds, resolve }]);
+      pendingReferences.current.add(resolve);
+      setCreateReferences(prev => ({
+        owner: referenceOwner,
+        modals: [...(prev?.owner === referenceOwner ? prev.modals : []), { tableId: refTable, initialValues, resolve }],
+      }));
     });
-  }, [state, buildReferenceInitialValues]);
+  }, [state, buildReferenceInitialValues, referenceOwner]);
 
   const handleCreateReferenceSave = useCallback((values: Row): import('./types').ValidationError[] => {
-    const modal = createRefModalStack[createRefModalStack.length - 1];
+    const modal = createRefModalStack?.at(-1);
     if (!modal) return [];
 
+    const existingRowIds = new Set(state.getRows(modal.tableId).map(row => row[INTERNAL_ROW_ID]));
     const errs = state.insertRow(modal.tableId, values);
     if (errs.length > 0) return errs;
 
-    const updatedRows = state.getRows(modal.tableId);
-    const createdRow = updatedRows.find(row => !modal.existingRowIds.has(row[INTERNAL_ROW_ID])) ?? updatedRows[updatedRows.length - 1];
+    const createdRow = state.getRows(modal.tableId).find(row => !existingRowIds.has(row[INTERNAL_ROW_ID]));
     closeTopCreateReferenceModal(createdRow?.[INTERNAL_ROW_ID] ?? null);
     return [];
   }, [createRefModalStack, state, closeTopCreateReferenceModal]);
 
-  const handleOpenRecord = useCallback((row: Row) => {
-    const idx = activeRows.findIndex(r => r[INTERNAL_ROW_ID] === row[INTERNAL_ROW_ID]);
-    setOpenRecordRow(row);
-    setOpenRecordRowIndex(idx >= 0 ? idx : null);
-  }, [activeRows]);
+  const handleOpenRecord = (row: Row) => {
+    const rowId = row[INTERNAL_ROW_ID];
+    if (tableId && rowId && activeRows.some(row => row[INTERNAL_ROW_ID] === rowId)) {
+      openRecord({ bookId: state.activeBookId, tableId, rowId });
+    }
+  };
 
   const handleRecordCardSave = useCallback((values: Row): import('./types').ValidationError[] => {
-    if (!tableId || openRecordRowIndex === null) return [];
+    if (!tableId || !recordId) return [];
+    const rows = state.getRows(tableId);
+    const rowIndex = rows.findIndex(row => row[INTERNAL_ROW_ID] === recordId);
+    if (rowIndex < 0) return [{ message: 'Row not found', rowIndex }];
     for (const col of (activeSchema?.columns ?? [])) {
       if (col.name === INTERNAL_ROW_ID) continue;
       const newVal = values[col.name] ?? '';
-      const oldVal = activeRows[openRecordRowIndex]?.[col.name] ?? '';
+      const oldVal = rows[rowIndex][col.name] ?? '';
       if (newVal !== oldVal) {
-        const errs = state.applyEdit(tableId, openRecordRowIndex, col.name, newVal);
+        const errs = state.applyEdit(tableId, rowIndex, col.name, newVal);
         if (errs.length > 0) return errs;
       }
     }
-    setOpenRecordRow(null);
-    setOpenRecordRowIndex(null);
+    closeRecord();
     return [];
-  }, [tableId, openRecordRowIndex, activeSchema, activeRows, state]);
+  }, [tableId, recordId, activeSchema, state, closeRecord]);
 
   const runUndo = () => {
     const errors = state.undo();
@@ -521,23 +554,24 @@ const TableViewPage: React.FC<{ state: UseAppStateReturn; gridExportRef: React.R
               resolveColumnPathLabel={state.resolveColumnPathLabel}
               resolveColumnPathLeafLabel={state.resolveColumnPathLeafLabel}
               onCreateReferenceRow={state.activeBookRole !== 'viewer' ? openCreateReferenceRow : undefined}
-              keepEditorAlive={createRefModalStack.length > 0}
+              keepEditorAlive={Boolean(createRefModalStack?.length)}
             />
             {openRecordRow && activeSchema && (
               <RecordCard
+                key={locationKey}
                 schema={activeSchema}
                 title={openRecordRow[activeSchema.columns[0]?.name] || 'Record'}
                 initialValues={openRecordRow}
                 readOnly={state.activeBookRole === 'viewer'}
                 onSave={handleRecordCardSave}
-                onClose={() => { setOpenRecordRow(null); setOpenRecordRowIndex(null); }}
+                onClose={closeRecord}
                 getReferenceRows={state.getReferenceRows}
                 resolveColumnPath={state.resolveColumnPath}
                 onCreateReferenceRow={state.activeBookRole !== 'viewer' ? openCreateReferenceRow : undefined}
                 bookId={state.activeBookId}
               />
             )}
-            {createRefModalStack.map((modal, idx) => {
+            {createRefModalStack?.map((modal, idx) => {
               const schema = state.getSchema(modal.tableId);
               if (!schema) return null;
               const isTopModal = idx === createRefModalStack.length - 1;
@@ -585,39 +619,26 @@ const TableViewPage: React.FC<{ state: UseAppStateReturn; gridExportRef: React.R
   );
 };
 
-// --- Home Page (redirect to first table or show empty state) ---
+const visibleSheets = (state: UseAppStateReturn) => state.sortedSheets.filter(sheet => {
+  if (sheet.hidden) return false;
+  if (sheet.type !== 'table' || sheet.hidden === false) return true;
+  return !state.viewSheetIds.some(viewId => {
+    const view = state.getViewSheet(viewId);
+    return view?.tableName === sheet.name && view.hideSourceTableTab;
+  });
+});
+
+const sheetPath = (bookId: string | undefined, sheet: SheetOrderEntry) =>
+  withBook(bookId, `/${sheet.type}/${encodeURIComponent(sheet.name)}`);
+
+// --- Home Page (redirect to first sheet or show empty state) ---
 const HomePage: React.FC<{ state: UseAppStateReturn }> = ({ state }) => {
   const { bookId } = useParams<{ bookId?: string }>();
-  const navigate = useNavigate();
-  const isRouteBookActive = !bookId || state.activeBookName === bookId;
-
-  // Auto-redirect to first sheet in persisted global order
-  useEffect(() => {
-    if (!isRouteBookActive) return;
-    const firstSheet = state.sortedSheets.find(sheet => {
-      if (sheet.hidden === true) return false;
-      if (sheet.type !== 'table' || sheet.hidden === false) return true;
-      const shouldHide = state.viewSheetIds.some(viewId => {
-        const view = state.getViewSheet(viewId);
-        return view?.tableName === sheet.name && view?.hideSourceTableTab === true;
-      });
-      return !shouldHide;
-    });
-    if (!firstSheet) return;
-
-    navigate(withBook(bookId, `/${firstSheet.type}/${encodeURIComponent(firstSheet.name)}`), { replace: true });
-  }, [isRouteBookActive, state.sortedSheets, state.viewSheetIds, state.getViewSheet, navigate, bookId]);
-
-  if (!isRouteBookActive) return null;
-  if (state.sortedSheets.some(sheet => {
-    if (sheet.hidden === true) return false;
-    if (sheet.type !== 'table' || sheet.hidden === false) return true;
-    const shouldHide = state.viewSheetIds.some(viewId => {
-      const view = state.getViewSheet(viewId);
-      return view?.tableName === sheet.name && view?.hideSourceTableTab === true;
-    });
-    return !shouldHide;
-  })) return null;
+  const origin = flowState(useLocation());
+  if (state.booksLoading) return <div className="empty-state-main" role="status">Loading books…</div>;
+  if (!bookId && state.activeBookName) return <Navigate to={bookHome(state.activeBookName)} replace />;
+  const firstSheet = visibleSheets(state)[0];
+  if (firstSheet) return <Navigate to={sheetPath(bookId, firstSheet)} replace />;
 
   return (
     <div className="app-body">
@@ -633,11 +654,11 @@ const HomePage: React.FC<{ state: UseAppStateReturn }> = ({ state }) => {
                   Loading…
                 </button>
               ) : (
-                <Link className="btn-primary" to={withBook(bookId, '/table/new')}>
+                <Link className="btn-primary" to={withBook(bookId, '/table/new')} state={origin}>
                   Create Table
                 </Link>
               )}
-              <Link className="btn-secondary" to={withBook(bookId, '/import')}>
+              <Link className="btn-secondary" to={withBook(bookId, '/import')} state={origin}>
                 Import from CSV / Sheet
               </Link>
             </>
@@ -645,7 +666,7 @@ const HomePage: React.FC<{ state: UseAppStateReturn }> = ({ state }) => {
             <>
               <h2>Welcome to Sheetable</h2>
               <p>Create or open a book to get started.</p>
-              <Link className="btn-primary" to="/book/new/settings">
+              <Link className="btn-primary" to={NEW_BOOK_PATH} state={origin}>
                 Create Book
               </Link>
             </>
@@ -727,29 +748,9 @@ const UserButton: React.FC<{ state: UseAppStateReturn }> = ({ state }) => {
   );
 };
 
-const BookSidebar: React.FC<{ state: UseAppStateReturn; onMinimize: () => void }> = ({ state, onMinimize }) => {
-  const navigate = useNavigate();
+const BookSidebar: React.FC<{ state: UseAppStateReturn; routeBook?: string; onMinimize: () => void }> = ({ state, routeBook, onMinimize }) => {
   const location = useLocation();
-  const routeBookMatch = location.pathname.match(/^\/book\/([^/]+)/);
-  const routeBookName = routeBookMatch ? decodeURIComponent(routeBookMatch[1]) : state.activeBookName;
-
-  const currentTail = (() => {
-    const m = location.pathname.match(/^\/book\/[^/]+(\/.*)?$/);
-    if (m) return m[1] ?? '';
-    if (location.pathname === '/') return '';
-    if (location.pathname.startsWith('/table/') || location.pathname === '/table/new' || location.pathname === '/import') {
-      return location.pathname;
-    }
-    return '';
-  })();
-
-  const openBook = async (bookId: string) => {
-    await state.switchBook(bookId);
-    const book = state.books.find(b => b.id === bookId);
-    const bookName = book?.name ?? state.activeBookName ?? '';
-    if (!bookName) return;
-    navigate(`/book/${encodeURIComponent(bookName)}${currentTail}`);
-  };
+  const routeBookName = routeBook ?? state.activeBookName;
 
   return (
     <aside className="book-sidebar">
@@ -765,27 +766,28 @@ const BookSidebar: React.FC<{ state: UseAppStateReturn; onMinimize: () => void }
         <span className="book-sidebar-title">Books</span>
       </div>
       <div className="book-sidebar-list">
-        <button className="book-sidebar-nav-new" onClick={() => navigate('/book/new/settings')} disabled={state.isLoading}>
-          + New Book
-        </button>
+        <Link className="book-sidebar-nav-new" to={NEW_BOOK_PATH} state={flowState(location)} onClick={onMinimize}>+ New Book</Link>
         {state.books.map(book => {
           const isActive = book.name === routeBookName;
           return (
             <div key={book.id} className={`book-sidebar-item ${isActive ? 'active' : ''}`}>
-              <button
+              <Link
                 className="book-sidebar-link"
-                onClick={() => { void openBook(book.id); }}
+                to={bookHome(book.name)}
+                onClick={onMinimize}
                 title={book.name}
               >
                 {book.name}
-              </button>
-              <button
+              </Link>
+              <Link
                 className="book-sidebar-edit"
-                onClick={() => navigate(`/book/${encodeURIComponent(book.name)}/settings`)}
+                to={withBook(book.name, '/settings')}
+                state={isActive && location.pathname !== withBook(book.name, '/settings') ? flowState(location) : undefined}
+                onClick={onMinimize}
                 title="Edit book"
               >
                 Edit
-              </button>
+              </Link>
             </div>
           );
         })}
@@ -795,17 +797,19 @@ const BookSidebar: React.FC<{ state: UseAppStateReturn; onMinimize: () => void }
 };
 
 // --- View Sheet Page ---
-const ViewSheetPage: React.FC<{ state: UseAppStateReturn; gridExportRef: React.RefObject<GridExportHandle | null> }> = ({ state, gridExportRef }) => {
+const ViewSheetPage: React.FC<WorkbookContext> = ({ state, gridExportRef }) => {
   const { viewId, bookId } = useParams<{ viewId: string; bookId?: string }>();
+  const location = useLocation();
   const navigate = useNavigate();
   const confirm = useConfirm();
+  const viewPath = withBook(bookId, `/view/${encodeURIComponent(viewId ?? '')}`);
+  const { returnTo: closeConfig, replaceWith } = useReturnTo(viewPath);
 
   const viewSheet = viewId ? state.getViewSheet(viewId) : undefined;
 
   // Config editors
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
   const editOpen = searchParams.get('configure') === '1';
-  const setEditOpen = (open: boolean) => setSearchParams(prev => { const n = new URLSearchParams(prev); if (open) n.set('configure', '1'); else n.delete('configure'); return n; }, { replace: true });
   const [editTable, setEditTable] = useState('');
   const [editName, setEditName] = useState('');
   const [editViewType, setEditViewType] = useState<'grid' | 'calendar'>('calendar');
@@ -882,11 +886,11 @@ const ViewSheetPage: React.FC<{ state: UseAppStateReturn; gridExportRef: React.R
     }
 
     if (currentViewId !== viewId) {
-      navigate(withBook(bookId, `/view/${encodeURIComponent(currentViewId)}`), { replace: true });
+      replaceWith(withBook(bookId, `/view/${encodeURIComponent(currentViewId)}`));
       return;
     }
 
-    setEditOpen(false);
+    closeConfig();
   };
 
   const doDelete = async () => {
@@ -894,8 +898,7 @@ const ViewSheetPage: React.FC<{ state: UseAppStateReturn; gridExportRef: React.R
     const confirmed = await confirm(`Delete view "${viewId}"?`, 'Delete View');
     if (!confirmed) return;
     await state.deleteViewSheet(viewId);
-    const first = state.tableIds[0];
-    navigate(first ? withBook(bookId, `/table/${encodeURIComponent(first)}`) : withBook(bookId, ''), { replace: true });
+    replaceWith(bookHome(bookId));
   };
 
   if (!viewSheet) {
@@ -929,12 +932,12 @@ const ViewSheetPage: React.FC<{ state: UseAppStateReturn; gridExportRef: React.R
       {editOpen && (
         <div
           className="app-dialog-overlay"
-          onMouseDown={e => { if (e.target === e.currentTarget) setEditOpen(false); }}
+          onMouseDown={e => { if (e.target === e.currentTarget) closeConfig(); }}
         >
           <div className="app-dialog" style={{ width: 'min(420px, 94vw)', display: 'flex', flexDirection: 'column', color: 'var(--color-text)', overflow: 'hidden' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 20px', borderBottom: '1px solid var(--color-border)' }}>
               <span style={{ fontWeight: 600, fontSize: 15 }}>Configure View</span>
-              <button onClick={() => setEditOpen(false)} className="app-dialog-close" aria-label="Close">×</button>
+              <button onClick={closeConfig} className="app-dialog-close" aria-label="Close">×</button>
             </div>
             <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -1009,13 +1012,13 @@ const ViewSheetPage: React.FC<{ state: UseAppStateReturn; gridExportRef: React.R
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '12px 20px', borderTop: '1px solid var(--color-border)' }}>
               <div style={{ display: 'flex', gap: 8 }}>
-                <button className="app-dialog-btn app-dialog-btn-secondary" style={{ color: 'var(--color-danger)' }} onClick={() => { setEditOpen(false); void doDelete(); }}>Delete</button>
+                <button className="app-dialog-btn app-dialog-btn-secondary" style={{ color: 'var(--color-danger)' }} onClick={() => { void doDelete(); }}>Delete</button>
                 {editTable && (
-                  <button className="app-dialog-btn app-dialog-btn-secondary" onClick={() => { setEditOpen(false); navigate(withBook(bookId, `/table/${encodeURIComponent(editTable)}/edit`), { state: { returnTo: withBook(bookId, `/view/${encodeURIComponent(viewId ?? '')}`) } }); }}>Edit table…</button>
+                  <button className="app-dialog-btn app-dialog-btn-secondary" onClick={() => navigate(withBook(bookId, `/table/${encodeURIComponent(editTable)}/edit`), { replace: true, state: { flowOrigin: location.state?.flowOrigin, returnTo: viewPath } })}>Edit table…</button>
                 )}
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
-                <button className="app-dialog-btn app-dialog-btn-secondary" onClick={() => setEditOpen(false)}>Cancel</button>
+                <button className="app-dialog-btn app-dialog-btn-secondary" onClick={closeConfig}>Cancel</button>
                 <button className="app-dialog-btn app-dialog-btn-primary" disabled={!editName.trim()} onClick={() => { void saveConfig(); }}>Save</button>
               </div>
             </div>
@@ -1051,7 +1054,7 @@ const ViewSheetPage: React.FC<{ state: UseAppStateReturn; gridExportRef: React.R
           />
         ) : (
           <SpreadsheetGrid
-            key={JSON.stringify([viewId, viewSheet.tableName])}
+            key={JSON.stringify([viewSheet.name, viewSheet.tableName])}
             exportRef={gridExportRef}
             schema={schema}
             rows={rows}
@@ -1572,27 +1575,9 @@ const BackupModal: React.FC<{
 const BookSettingsPage: React.FC<{ state: UseAppStateReturn; createMode?: boolean }> = ({ state, createMode = false }) => {
   const { bookId } = useParams<{ bookId: string }>();
   const navigate = useNavigate();
+  const { returnTo: returnToBook, replaceWith } = useReturnTo(bookHome(bookId));
   const confirm = useConfirm();
-  const effectiveBookName = createMode ? '' : (bookId ?? state.activeBookName ?? '');
-
-  // Track book by ID so renames don't lose it
-  const [trackedBookId, setTrackedBookId] = useState<string | null>(() => {
-    const book = state.books.find(b => b.name === effectiveBookName);
-    return book?.id ?? null;
-  });
-
-  // Update tracked ID when navigating to a different book
-  useEffect(() => {
-    if (createMode) return;
-    const book = state.books.find(b => b.name === effectiveBookName);
-    if (book && book.id !== trackedBookId) {
-      setTrackedBookId(book.id);
-    }
-  }, [createMode, effectiveBookName, state.books, trackedBookId]);
-
-  const currentBook = trackedBookId
-    ? state.books.find(b => b.id === trackedBookId)
-    : state.books.find(b => b.name === effectiveBookName);
+  const currentBook = createMode ? undefined : state.books.find(book => book.name === bookId);
 
   const [name, setName] = useState(currentBook?.name ?? '');
   const [shareEmail, setShareEmail] = useState('');
@@ -1602,46 +1587,24 @@ const BookSettingsPage: React.FC<{ state: UseAppStateReturn; createMode?: boolea
   const [status, setStatus] = useState<string | null>(null);
   const [backupOpen, setBackupOpen] = useState(false);
 
-  useEffect(() => {
-    if (createMode) {
-      setName('');
-      return;
-    }
-    if (!currentBook) return;
-    setName(currentBook.name);
-  }, [createMode, currentBook]);
-
   // Load members when viewing existing book
   useEffect(() => {
     if (createMode || !currentBook) return;
+    let current = true;
     api.listMembers(currentBook.id).then(data => {
+      if (!current) return;
       setMembers(data.members);
       setInvites(data.invites);
     }).catch(() => {});
+    return () => { current = false; };
   }, [createMode, currentBook]);
-
-  useEffect(() => {
-    if (createMode) return;
-    if (!effectiveBookName || effectiveBookName === state.activeBookName) return;
-    const target = state.books.find(w => w.name === effectiveBookName);
-    if (!target) return;
-    void state.switchBook(target.id);
-  }, [createMode, effectiveBookName, state]);
-
-  // Sync URL when book name changes (e.g. after rename)
-  useEffect(() => {
-    if (createMode || !currentBook) return;
-    if (effectiveBookName !== currentBook.name) {
-      navigate(`/book/${encodeURIComponent(currentBook.name)}/settings`, { replace: true });
-    }
-  }, [createMode, currentBook, effectiveBookName, navigate]);
 
   if (!createMode && !currentBook) {
     return (
       <div className="book-settings-page">
         <div className="book-settings-card">
           <h2>Book not found</h2>
-          <button className="btn-secondary" onClick={() => navigate('/')}>Back</button>
+          <button className="btn-secondary" onClick={() => navigate('/', { replace: true })}>Go Home</button>
         </div>
       </div>
     );
@@ -1659,7 +1622,7 @@ const BookSettingsPage: React.FC<{ state: UseAppStateReturn; createMode?: boolea
         setStatus('Failed to create book.');
         return;
       }
-      navigate(`/book/${encodeURIComponent(trimmed)}/settings`, { replace: true });
+      replaceWith(withBook(trimmed, '/settings'));
       return;
     }
 
@@ -1668,8 +1631,13 @@ const BookSettingsPage: React.FC<{ state: UseAppStateReturn; createMode?: boolea
       return;
     }
 
-    await state.renameBook(currentBook.id, trimmed);
-    setStatus('Book name updated.');
+    if (trimmed === currentBook.name) return;
+    try {
+      await state.renameBook(currentBook.id, trimmed);
+      replaceWith(withBook(trimmed, '/settings'));
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : 'Failed to rename book.');
+    }
   };
 
   const doShare = async () => {
@@ -1753,7 +1721,7 @@ const BookSettingsPage: React.FC<{ state: UseAppStateReturn; createMode?: boolea
     const confirmed = await confirm(`Delete book "${currentBook.name}"? This cannot be undone.`, 'Delete Book');
     if (!confirmed) return;
     await state.deleteBook(currentBook.id);
-    navigate('/', { replace: true });
+    replaceWith('/');
   };
 
   const isOwner = !createMode && currentBook?.role === 'owner';
@@ -1763,7 +1731,7 @@ const BookSettingsPage: React.FC<{ state: UseAppStateReturn; createMode?: boolea
       <div className="book-settings-card">
         <div className="book-settings-header">
           <h2>{createMode ? 'New Book' : 'Book Settings'}</h2>
-          <button className="btn-secondary btn-sm" onClick={() => navigate(-1)}>
+          <button className="btn-secondary btn-sm" onClick={returnToBook}>
             ← Back to Book
           </button>
         </div>
@@ -2014,8 +1982,10 @@ const App: React.FC = () => {
   const gridExportRef = useRef<GridExportHandle>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
   const [tabOrderOpen, setTabOrderOpen] = useState(false);
-  const initialSheetRouteCheckedRef = useRef<string | null>(null);
   const location = useLocation();
+  const route = useMatches().at(-1)!;
+  const { bookId, tableId, viewId, chartId, reportId } = route.params;
+  const headerBookId = route.id === 'invite' ? undefined : bookId;
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const confirm = useConfirm();
@@ -2039,7 +2009,7 @@ const App: React.FC = () => {
     if (redirect) {
       localStorage.removeItem('sheetable-post-login-redirect');
       const path = redirect.replace(/^#/, '');
-      if (path && path !== '/' && path !== location.pathname) {
+      if (path && path !== '/' && path !== `${location.pathname}${location.search}${location.hash}`) {
         navigate(path, { replace: true });
       }
     }
@@ -2056,95 +2026,25 @@ const App: React.FC = () => {
     return () => window.removeEventListener('keydown', handler);
   }, []);
 
-  // URL -> book state: switching /book/:bookId should switch active book.
+  // The URL selects the book after navigation has been accepted.
+  const routeBookId = state.books.find(book => book.name === headerBookId)?.id;
+  const { activeBookId, switchBook } = state;
   useEffect(() => {
-    if (state.books.length === 0) return;
-    const m = location.pathname.match(/^\/book\/([^/]+)/);
-    if (!m) return;
-    const routeBookName = decodeURIComponent(m[1]);
-    if (routeBookName === state.activeBookName) return;
-    const target = state.books.find(w => w.name === routeBookName);
-    if (!target) return;
-    void state.switchBook(target.id);
-  }, [location.pathname, state]);
+    if (routeBookId && routeBookId !== activeBookId) void switchBook(routeBookId);
+  }, [routeBookId, activeBookId, switchBook]);
 
-  // Redirect bare / to active book when one exists.
-  useEffect(() => {
-    if (!state.activeBookName) return;
-    if (location.pathname === '/') {
-      navigate(`/book/${encodeURIComponent(state.activeBookName)}`, { replace: true });
-      return;
-    }
-    if (location.pathname.startsWith('/book/')) return;
-    if (location.pathname === '/table/new' || location.pathname.startsWith('/table/') || location.pathname === '/import') {
-      navigate(`/book/${encodeURIComponent(state.activeBookName)}${location.pathname}`, { replace: true });
-    }
-  }, [location.pathname, navigate, state.activeBookName]);
-
-  // Derive current book route for header tabs
-  const headerBookMatch = location.pathname.match(/^\/book\/([^/]+)/);
-  const headerBookId = headerBookMatch ? decodeURIComponent(headerBookMatch[1]) : undefined;
-  const isOnSheetRoute = /\/(table|chart|view|report)\//.test(location.pathname) || location.pathname.match(/^\/book\/[^/]+$/);
-
-  // Derive active table ID for header actions
-  const tableMatch = location.pathname.match(/\/table\/([^/]+)$/);
-  const headerTableId = tableMatch ? decodeURIComponent(tableMatch[1]) : null;
-  const isTableView = !!headerTableId && !location.pathname.includes('/edit') && !location.pathname.includes('/import');
-
-  // Derive active view sheet ID for header actions
-  const viewMatch = location.pathname.match(/\/view\/([^/]+)$/);
-  const headerViewId = viewMatch ? decodeURIComponent(viewMatch[1]) : null;
-  const headerView = headerViewId ? state.getViewSheet(headerViewId) : undefined;
+  const isOnSheetRoute = route.handle === 'sheet';
+  const headerTableId = route.id === 'table' ? tableId : undefined;
+  const isTableView = !!headerTableId && !!state.getSchema(headerTableId);
+  const headerViewId = viewId;
+  const headerView = viewId ? state.getViewSheet(viewId) : undefined;
   const headerViewTableId = headerView?.tableName;
   const isCalendarView = headerView?.viewType === 'calendar' && state.getSchema(headerView.tableName)?.columns
     .some(column => column.type === 'date' || column.type === 'datetime');
-
-  // Derive active chart sheet ID for header actions
-  const chartMatch = location.pathname.match(/\/chart\/([^/]+)$/);
-  const headerChartId = chartMatch ? decodeURIComponent(chartMatch[1]) : null;
-  const isChartView = !!headerChartId;
-
-  // On first load of a direct sheet URL, redirect to first sheet only if the
-  // requested sheet doesn't exist in the book.
-  useEffect(() => {
-    const bookMatch = location.pathname.match(/^\/book\/([^/]+)/);
-    if (!bookMatch) return;
-    const routeBookName = decodeURIComponent(bookMatch[1]);
-    if (state.activeBookName !== routeBookName) return;
-    if (initialSheetRouteCheckedRef.current === routeBookName) return;
-
-    const sheetRouteMatch = location.pathname.match(/^\/book\/[^/]+\/(table|chart|view)\/([^/]+)$/);
-    if (!sheetRouteMatch) return;
-    if (state.sortedSheets.length === 0) return;
-
-    initialSheetRouteCheckedRef.current = routeBookName;
-
-    const currentType = sheetRouteMatch[1] as SheetType;
-    const currentName = decodeURIComponent(sheetRouteMatch[2]);
-
-    // Check if the sheet in the URL actually exists
-    const exists = state.sortedSheets.some(s => s.type === currentType && s.name === currentName)
-      || (currentType === 'view' && !!state.getViewSheet(currentName));
-    if (exists) return;
-
-    // Sheet not found — fall back to first visible sheet
-    const firstVisible = state.sortedSheets.find(sheet => {
-      if (sheet.hidden === true) return false;
-      if (sheet.type !== 'table' || sheet.hidden === false) return true;
-      const shouldHide = state.viewSheetIds.some(viewId => {
-        const view = state.getViewSheet(viewId);
-        return view?.tableName === sheet.name && view?.hideSourceTableTab === true;
-      });
-      return !shouldHide;
-    });
-    if (!firstVisible) return;
-
-    navigate(`/book/${encodeURIComponent(routeBookName)}/${firstVisible.type}/${encodeURIComponent(firstVisible.name)}`, { replace: true });
-  }, [location.pathname, navigate, state.activeBookName, state.sortedSheets, state.viewSheetIds, state.getViewSheet]);
-
-  const headerReportId = location.pathname.match(/\/report\/([^/]+)$/)?.[1];
-  const headerReportName = state.reportSheets.find(report => report.id === headerReportId)?.name;
-  const showSignIn = !state.user && !matchPath('/invite/:bookId', location.pathname);
+  const headerChartId = chartId;
+  const isChartView = !!chartId && !!state.getChartSheet(chartId);
+  const headerReportName = state.reportSheets.find(report => report.id === reportId)?.name;
+  const showSignIn = !state.user && route.id !== 'invite';
 
   // Update document title based on current sheet
   useEffect(() => {
@@ -2160,7 +2060,8 @@ const App: React.FC = () => {
     }
   }, [showSignIn, headerTableId, headerChartId, headerViewId, headerReportName, headerBookId]);
 
-  const canEdit = state.bookReady && (!headerBookId || state.activeBookName === headerBookId)
+  const bookIsReady = !state.booksLoading && state.bookReady && (!headerBookId || state.activeBookName === headerBookId);
+  const canEdit = bookIsReady
     && (state.activeBookRole === 'owner' || state.activeBookRole === 'editor');
 
   const showAlert = useAlert();
@@ -2232,7 +2133,7 @@ const App: React.FC = () => {
             <h1 className="app-title">Sheetable</h1>
           </Link>
           {headerBookId && (
-            <Link to={`/book/${encodeURIComponent(headerBookId)}/settings`} className="header-book-name" title={headerBookId}>
+            <Link to={withBook(headerBookId, '/settings')} state={route.id === 'book-settings' ? location.state : flowState(location)} className="header-book-name" title={headerBookId}>
               {headerBookId}
             </Link>
           )}
@@ -2240,72 +2141,26 @@ const App: React.FC = () => {
             <span className="header-role-badge">{state.activeBookRole}</span>
           )}
         </div>
-        {isOnSheetRoute && (state.sortedSheets.length > 0 || canEdit) && (
+        {isOnSheetRoute && bookIsReady && (state.sortedSheets.length > 0 || canEdit) && (
           <div className="header-tabs">
-            {state.sortedSheets.map(sheet => {
-              if (sheet.type === 'table') {
-                const id = sheet.name;
-                if (sheet.hidden === true) return null;
-                if (sheet.hidden !== false) {
-                  const shouldHide = state.viewSheetIds.some(viewId => {
-                    const view = state.getViewSheet(viewId);
-                    return view?.tableName === id && view?.hideSourceTableTab === true;
-                  });
-                  if (shouldHide) return null;
-                }
-                const isActive = location.pathname.includes(`/table/${encodeURIComponent(id)}`);
-                return (
-                  <Link
-                    key={`table-${id}`}
-                    className={`table-tab ${isActive ? 'active' : ''}`}
-                    to={withBook(headerBookId, `/table/${encodeURIComponent(id)}`)}
-                  >
-                    {id}
-                  </Link>
-                );
-              }
-              if (sheet.type === 'chart') {
-                const id = sheet.name;
-                if (sheet.hidden === true) return null;
-                const isActive = location.pathname.includes(`/chart/${encodeURIComponent(id)}`);
-                return (
-                  <Link
-                    key={`chart-${id}`}
-                    className={`table-tab chart-tab ${isActive ? 'active' : ''}`}
-                    to={withBook(headerBookId, `/chart/${encodeURIComponent(id)}`)}
-                  >
-                    {id}
-                  </Link>
-                );
-              }
-              if (sheet.type === 'view') {
-                const id = sheet.name;
-                if (sheet.hidden === true) return null;
-                const isActive = location.pathname.includes(`/view/${encodeURIComponent(id)}`);
-                return (
-                  <Link
-                    key={`view-${id}`}
-                    className={`table-tab view-tab ${isActive ? 'active' : ''}`}
-                    to={withBook(headerBookId, `/view/${encodeURIComponent(id)}`)}
-                  >
-                    {id}
-                  </Link>
-                );
-              }
-              if (sheet.type === 'report' && !sheet.hidden) {
-                const report = state.reportSheets.find(item => item.id === sheet.name);
-                if (!report) return null;
-                return (
-                  <Link
-                    key={`report-${report.id}`}
-                    className={`table-tab report-tab ${headerReportId === report.id ? 'active' : ''}`}
-                    to={withBook(headerBookId, `/report/${report.id}`)}
-                  >
-                    {report.name}
-                  </Link>
-                );
-              }
-              return null;
+            {visibleSheets(state).map(sheet => {
+              const to = sheetPath(headerBookId, sheet);
+              const label = sheet.type === 'report'
+                ? state.reportSheets.find(report => report.id === sheet.name)?.name
+                : sheet.name;
+              if (!label) return null;
+              return (
+                <NavLink
+                  key={`${sheet.type}-${sheet.name}`}
+                  className={sheet.type === 'table' ? 'table-tab' : `table-tab ${sheet.type}-tab`}
+                  to={to}
+                  caseSensitive
+                  end={sheet.type !== 'table'}
+                  state={location.pathname === to && !location.search ? location.state : undefined}
+                >
+                  {label}
+                </NavLink>
+              );
             })}
             {state.isLoading ? (
               <span className="table-tab add-tab disabled" title="Loading…" style={{ opacity: 0.5, cursor: 'default' }}>
@@ -2325,10 +2180,7 @@ const App: React.FC = () => {
               const ok = await confirm(`Delete chart sheet "${headerChartId}"?`, 'Delete');
               if (!ok) return;
               await state.deleteChartSheet(headerChartId);
-              const dest = state.tableIds[0] && headerBookId
-                ? `/book/${encodeURIComponent(headerBookId)}/table/${encodeURIComponent(state.tableIds[0])}`
-                : headerBookId ? `/book/${encodeURIComponent(headerBookId)}` : '/';
-              navigate(dest, { replace: true });
+              navigate(bookHome(headerBookId), { replace: true });
             };
             return (
               <div className="header-actions">
@@ -2342,7 +2194,7 @@ const App: React.FC = () => {
               </div>
             );
           })()}
-          {headerViewId && headerViewTableId && (
+          {bookIsReady && headerViewId && headerViewTableId && (
             <div className="header-actions">
               {canEdit && (
                 <>
@@ -2376,6 +2228,7 @@ const App: React.FC = () => {
                 <Link
                   className="header-action-btn"
                   to={withBook(headerBookId, `/view/${encodeURIComponent(headerViewId)}?configure=1`)}
+                  state={{ ...location.state, ...flowState(location) }}
                   title="Configure view"
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
@@ -2384,7 +2237,7 @@ const App: React.FC = () => {
               )}
             </div>
           )}
-          {isTableView && headerTableId && (
+          {bookIsReady && isTableView && headerTableId && (
             <div className="header-actions">
               {canEdit && (
                 <>
@@ -2427,6 +2280,7 @@ const App: React.FC = () => {
                 <Link
                   className="header-action-btn"
                   to={withBook(headerBookId, `/table/${encodeURIComponent(headerTableId)}/edit`)}
+                  state={flowState(location)}
                   title="Edit table schema"
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
@@ -2443,33 +2297,12 @@ const App: React.FC = () => {
         {!sidebarCollapsed && (
           <>
             <div className="sidebar-overlay" onClick={() => setSidebarCollapsed(true)} />
-            <BookSidebar state={state} onMinimize={() => setSidebarCollapsed(true)} />
+            <BookSidebar state={state} routeBook={headerBookId} onMinimize={() => setSidebarCollapsed(true)} />
           </>
         )}
         <div className="app-main">
           <Suspense fallback={<div className="empty-state-main" role="status">Loading sheet…</div>}>
-          <Routes>
-            <Route path="/" element={<HomePage state={state} />} />
-            <Route path="/invite/:bookId" element={<InviteAcceptPage state={state} />} />
-            <Route path="/book/new/settings" element={<BookSettingsPage state={state} createMode={true} />} />
-            <Route path="/book/:bookId" element={<SheetRoute state={state}><HomePage state={state} /></SheetRoute>} />
-            <Route path="/book/:bookId/table/new" element={<SheetRoute state={state} rows="all"><EditTablePage state={state} /></SheetRoute>} />
-            <Route path="/book/:bookId/table/:tableId" element={<SheetRoute state={state} rows="table"><TableViewPage state={state} gridExportRef={gridExportRef} /></SheetRoute>} />
-            <Route path="/book/:bookId/chart/:chartId" element={<SheetRoute state={state}><ChartSheetPage state={state} /></SheetRoute>} />
-            <Route path="/book/:bookId/report/:reportId" element={<SheetRoute state={state}><ReportSheetPage state={state} /></SheetRoute>} />
-            <Route path="/book/:bookId/settings" element={<BookSettingsPage state={state} />} />
-            <Route path="/book/:bookId/view/:viewId" element={<SheetRoute state={state} rows="view"><ViewSheetPage state={state} gridExportRef={gridExportRef} /></SheetRoute>} />
-            <Route path="/book/:bookId/table/:tableId/edit" element={<SheetRoute state={state} rows="all"><EditTablePage state={state} /></SheetRoute>} />
-            <Route path="/book/:bookId/table/:tableId/import" element={<SheetRoute state={state} rows="all"><ImportPage state={state} /></SheetRoute>} />
-            <Route path="/book/:bookId/import" element={<SheetRoute state={state} rows="all"><ImportPage state={state} /></SheetRoute>} />
-            <Route path="/table/new" element={<SheetRoute state={state} rows="all"><EditTablePage state={state} /></SheetRoute>} />
-            <Route path="/table/:tableId" element={<SheetRoute state={state} rows="table"><TableViewPage state={state} gridExportRef={gridExportRef} /></SheetRoute>} />
-            <Route path="/table/:tableId/edit" element={<SheetRoute state={state} rows="all"><EditTablePage state={state} /></SheetRoute>} />
-            <Route path="/table/:tableId/import" element={<SheetRoute state={state} rows="all"><ImportPage state={state} /></SheetRoute>} />
-            <Route path="/import" element={<SheetRoute state={state} rows="all"><ImportPage state={state} /></SheetRoute>} />
-            <Route path="/chart/:chartId" element={<SheetRoute state={state}><ChartSheetPage state={state} /></SheetRoute>} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
+            <Outlet context={{ state, gridExportRef } satisfies WorkbookContext} />
           </Suspense>
         </div>
       </div>
@@ -2477,4 +2310,29 @@ const App: React.FC = () => {
   );
 };
 
-export default App;
+const WorkbookPage = ({ component: Component, rows, legacy }: {
+  component: React.ComponentType<WorkbookContext>;
+  rows?: 'table' | 'view' | 'all';
+  legacy?: boolean;
+}) => {
+  const context = useOutletContext<WorkbookContext>();
+  const { state } = context;
+  const { tableId } = useParams();
+  const location = useLocation();
+  if (legacy && state.activeBookName) {
+    const { pathname, search, hash } = location;
+    return <Navigate to={{ pathname: withBook(state.activeBookName, pathname), search, hash }} state={location.state} replace />;
+  }
+  return <SheetRoute rows={rows} state={state}><Component key={tableId} {...context} /></SheetRoute>;
+};
+
+const SettingsRoute = ({ createMode }: { createMode?: boolean }) => {
+  const { state } = useOutletContext<WorkbookContext>();
+  const { bookId } = useParams();
+  if (!createMode && state.booksLoading) return <div className="empty-state-main" role="status">Loading books…</div>;
+  return <BookSettingsPage key={bookId ?? 'create'} createMode={createMode} state={state} />;
+};
+
+const InviteRoute = () => <InviteAcceptPage state={useOutletContext<WorkbookContext>().state} />;
+
+export { App, WorkbookPage, HomePage, InviteRoute, SettingsRoute, EditTablePage, TableViewPage, ImportPage, ChartSheetPage, ReportSheetPage, ViewSheetPage };

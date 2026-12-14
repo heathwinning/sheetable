@@ -1,4 +1,6 @@
 import type { Data } from '@puckeditor/core';
+import type { ReportGridProps } from './reportGrid';
+import { isReportGridLayout, REPORT_GRID_CHILD_TYPES, REPORT_GRID_LIMIT, reportGridCell, reportGridCells } from './reportGrid';
 
 export type SheetType = 'table' | 'chart' | 'view' | 'report';
 export type SheetOrderEntry = { type: SheetType; name: string; hidden?: boolean };
@@ -12,6 +14,7 @@ export type ReportBlocks = {
   Callout: { body: string };
   Table: { title: string; table: string };
   Chart: { title: string; chart: string };
+  Grid: ReportGridProps;
   PageBreak: Record<never, never>;
 };
 export type ReportData = Data<ReportBlocks, ReportRoot>;
@@ -19,7 +22,8 @@ export type ReportDefinition = { version: 1; data: ReportData };
 export type ReportSheet = ReportSummary & { revision: number; definition: ReportDefinition };
 export type ReportAssetPage = { images: string[]; cursor?: string };
 
-const blockTypes = new Set(['Cover', 'Text', 'Image', 'Callout', 'Table', 'Chart', 'PageBreak']);
+const blockTypes = new Set(['Cover', 'Text', 'Image', 'Callout', 'Table', 'Chart', 'Grid', 'PageBreak']);
+const gridChildTypes: ReadonlySet<string> = new Set(REPORT_GRID_CHILD_TYPES);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -29,19 +33,43 @@ function isReportProps(value: unknown): boolean {
   return isRecord(value) && Object.values(value).every(prop => typeof prop === 'string' && prop.length <= 20_000);
 }
 
+function hasContent(slot: unknown): boolean { return Array.isArray(slot) && slot.length > 0; }
+
+function isBlock(block: unknown, ids: Set<string>, count: { value: number }, nested = false): boolean {
+  if (++count.value > 150) return false;
+  if (!isRecord(block) || typeof block.type !== 'string' || !blockTypes.has(block.type)
+    || (nested && !gridChildTypes.has(block.type)) || !isRecord(block.props)) return false;
+  const id = block.props.id;
+  if (typeof id !== 'string' || !id || id.length > 120 || ids.has(id)) return false;
+  ids.add(id);
+  if (block.type !== 'Grid') return isReportProps(block.props);
+  const props = block.props;
+  if (!isReportGridLayout(props.layout)) return false;
+  for (const [key, prop] of Object.entries(props)) {
+    if (key === 'id') continue;
+    if (key === 'layout') continue;
+    if (!(reportGridCells as readonly string[]).includes(key) || !Array.isArray(prop) || prop.length > 150) return false;
+    for (const child of prop) if (!isBlock(child, ids, count, true)) return false;
+  }
+  const layout = props.layout;
+  for (let row = 0; row < REPORT_GRID_LIMIT; row++) for (let column = 0; column < REPORT_GRID_LIMIT; column++) {
+    const cell = reportGridCell(row, column);
+    const active = row < layout.rows && column < layout.columns;
+    const covered = layout.merges.some(m => (m.row !== row || m.column !== column)
+      && row >= m.row && row < m.row + m.rowSpan && column >= m.column && column < m.column + m.columnSpan);
+    if ((!active || covered) && hasContent(props[cell])) return false;
+  }
+  return true;
+}
+
 export function isReportDefinition(value: unknown): value is ReportDefinition {
   if (!isRecord(value) || value.version !== 1 || !isRecord(value.data)) return false;
   const { root, content } = value.data;
   if (!isRecord(root) || !isReportProps(root.props) || !Array.isArray(content) || content.length > 150) return false;
   if (value.data.zones !== undefined && (!isRecord(value.data.zones) || Object.keys(value.data.zones).length > 0)) return false;
   const ids = new Set<string>();
-  for (const block of content) {
-    if (!isRecord(block) || typeof block.type !== 'string' || !blockTypes.has(block.type)
-      || !isRecord(block.props) || !isReportProps(block.props)) return false;
-    const id = block.props.id;
-    if (typeof id !== 'string' || !id || id.length > 120 || ids.has(id)) return false;
-    ids.add(id);
-  }
+  const count = { value: 0 };
+  if (!content.every(block => isBlock(block, ids, count))) return false;
   return JSON.stringify(value).length <= 250_000;
 }
 

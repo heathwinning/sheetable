@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useBeforeUnload, useBlocker, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import type { ReportData, ReportSheet } from '../shared/reportTypes';
 import { reportName } from '../shared/reportTypes';
 import * as api from './api';
+import { useReturnTo } from './useReturnTo';
 import { useConfirm, usePromptInput } from './DialogProvider';
 import { ReportDocument } from './ReportDocument';
 import { makeReportDefinition, reportTemplates } from './reportTemplates';
@@ -16,7 +17,7 @@ function message(error: unknown, fallback: string) {
 }
 
 function CreateReport({ state, bookId, bookPath }: Props) {
-  const navigate = useNavigate();
+  const { returnTo: cancel, replaceWith } = useReturnTo(bookPath);
   const [name, setName] = useState('');
   const [template, setTemplate] = useState<ReportTemplate>('editorial');
   const [table, setTable] = useState('');
@@ -31,7 +32,7 @@ function CreateReport({ state, bookId, bookPath }: Props) {
     try {
       const report = await api.createReport(bookId, title, makeReportDefinition(title, template, table));
       state.updateReportTab(bookId, report);
-      navigate(`${bookPath}/report/${report.id}?edit=1`, { replace: true });
+      replaceWith(`${bookPath}/report/${report.id}?edit=1`);
     } catch (cause) {
       setError(message(cause, 'Could not create the report.'));
       setBusy(false);
@@ -72,10 +73,45 @@ function CreateReport({ state, bookId, bookPath }: Props) {
         {error && <p role="alert" className="report-error">{error}</p>}
         <div className="report-toolbar-actions">
           <button className="btn-primary" disabled={busy || !reportName(name)}>{busy ? 'Creating…' : 'Create report'}</button>
-          <Link to={bookPath} className="btn-secondary">Cancel</Link>
+          <button type="button" onClick={cancel} className="btn-secondary">Cancel</button>
         </div>
       </form>
     </main>
+  );
+}
+
+function ReportUnloadGuard() {
+  useBeforeUnload(event => {
+    event.preventDefault();
+    event.returnValue = '';
+  });
+  return null;
+}
+
+function DiscardDraftDialog({ onStay, onLeave }: { onStay: () => void; onLeave: () => void }) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="app-dialog m-auto backdrop:bg-black/40"
+      aria-labelledby="discard-report-draft-title"
+      aria-describedby="discard-report-draft-message"
+      onCancel={event => { event.preventDefault(); onStay(); }}
+    >
+      <h3 id="discard-report-draft-title" className="app-dialog-title">Discard unsaved report changes?</h3>
+      <p id="discard-report-draft-message" className="app-dialog-message">If you leave this report, your unsaved changes will be lost.</p>
+      <div className="app-dialog-actions">
+        <button type="button" className="app-dialog-btn app-dialog-btn-secondary" onClick={onStay}>Stay on report</button>
+        <button type="button" className="app-dialog-btn app-dialog-btn-danger" onClick={onLeave}>Discard and leave</button>
+      </div>
+    </dialog>
   );
 }
 
@@ -91,19 +127,14 @@ function ReportWorkspace({ state, bookId, bookPath, initial }: Props & { initial
   const [error, setError] = useState('');
   const previewRef = useRef<HTMLDivElement>(null);
   const pending = useRef(false);
+  const reportDeleted = useRef(false);
   const canEdit = state.activeBookRole === 'owner' || state.activeBookRole === 'editor';
   const editing = canEdit && params.get('edit') === '1';
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved.definition.data);
 
-  useEffect(() => {
-    if (!dirty) return;
-    const beforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = '';
-    };
-    window.addEventListener('beforeunload', beforeUnload);
-    return () => window.removeEventListener('beforeunload', beforeUnload);
-  }, [dirty]);
+  const blocker = useBlocker(({ currentLocation, nextLocation }) =>
+    dirty && !reportDeleted.current && currentLocation.pathname !== nextLocation.pathname,
+  );
 
   function setEditing(value: boolean) {
     setParams(value ? { edit: '1' } : {}, { replace: true });
@@ -153,6 +184,7 @@ function ReportWorkspace({ state, bookId, bookPath, initial }: Props & { initial
     if (!await confirm(`Delete “${saved.name}” from this workbook?`, 'Delete report')) return;
     void mutate(async () => {
       await api.deleteReport(bookId, saved.id);
+      reportDeleted.current = true;
       state.removeReportTab(bookId, saved.id);
       navigate(bookPath, { replace: true });
     });
@@ -181,6 +213,8 @@ function ReportWorkspace({ state, bookId, bookPath, initial }: Props & { initial
 
   return (
     <main className="report-workspace">
+      {dirty && <ReportUnloadGuard />}
+      {blocker.state === 'blocked' && <DiscardDraftDialog onStay={blocker.reset} onLeave={blocker.proceed} />}
       <div className="report-toolbar">
         <div className="report-toolbar-title">
           <strong>{saved.name}</strong>

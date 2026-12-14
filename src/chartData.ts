@@ -1,8 +1,9 @@
-import { bisector, cumsum, extent } from 'd3-array';
+import { bisector, cumsum, extent, pairs } from 'd3-array';
 import { millisecondsInDay, millisecondsInHour, millisecondsInMinute, millisecondsInSecond, millisecondsInWeek } from 'date-fns/constants';
 import { parseISO } from 'date-fns/parseISO';
+import { isLeapYear } from 'date-fns/isLeapYear';
 import type { AggregateFunc, ChartConfig, ChartRateSmoothing, ChartRateSpan, ChartRateTimeUnit, DateFeature, Row } from './types';
-import { applyDateFeature, parseColumnExpression } from './columnExpressions';
+import { applyDateFeature, getFeature, isIntegerDateFeature, MONTH_DAY_YEAR, parseColumnExpression } from './columnExpressions';
 import type { ColumnPath } from './columnExpressions';
 
 // ── Aggregation ──────────────────────────────────────────────────────────────
@@ -47,7 +48,7 @@ function aggregateValue(group: Aggregate | undefined, kind: AggregateFunc): numb
 }
 
 export interface ChartDatum {
-  x: string;
+  x: string | number;
   values: (number | null)[];
 }
 
@@ -64,15 +65,10 @@ for (let d = 0; d < 7; d++) {
   DOW_ORDER[name] = d;
 }
 
-/**
- * Returns a sort key for a dimension value.
- * For date features where lexical order is wrong (month name, dayofweek,
- * yearmonth) this returns a zero-padded numeric key so localeCompare gives
- * chronological order.
- */
+// Pivot and filter keys are strings. Keep padding private to their lexical sort.
 export function dimSortKey(val: string, dim: string): string {
   if (!val) return '';
-  if (dim.endsWith(':yearmonth')) return val; // already YYYY-MM-01
+  if (isIntegerDateFeature(getFeature(dim))) return val.padStart(4, '0');
   if (dim.endsWith(':month')) {
     const n = MONTH_ORDER[val.toLowerCase()];
     return n !== undefined ? String(n).padStart(2, '0') : val.toLowerCase();
@@ -81,7 +77,6 @@ export function dimSortKey(val: string, dim: string): string {
     const n = DOW_ORDER[val.toLowerCase()];
     return n !== undefined ? String(n) : val.toLowerCase();
   }
-  // year, quarter, monthnum, week, day, hour — raw value is already zero-padded or ISO
   return val.toLowerCase();
 }
 
@@ -90,16 +85,16 @@ function makeExtractor(
   resolveColumnPath: (tableName: string, row: Row, path: string) => string,
   stripRefSuffix: boolean,
 ) {
-  const featureCache = new Map<string, string>();
-  const rowCache = new WeakMap<Row, Map<string, string>>();
-  return (row: Row, expr: { col: string; feature: DateFeature | null }): string => {
+  const featureCache = new Map<string, string | number>();
+  const rowCache = new WeakMap<Row, Map<string, string | number>>();
+  return (row: Row, expr: { col: string; feature: DateFeature | null }): string | number => {
     let perRow = rowCache.get(row);
     if (!perRow) { perRow = new Map(); rowCache.set(row, perRow); }
     const cacheKey = expr.feature ? `${expr.col}:${expr.feature}` : expr.col;
     const cached = perRow.get(cacheKey);
     if (cached !== undefined) return cached;
     const raw = resolveColumnPath(tableName, row, expr.col);
-    let result: string;
+    let result: string | number;
     if (!raw) result = '';
     else if (!expr.feature) result = stripRefSuffix && raw.includes(' · ') ? raw.split(' · ')[0] : raw;
     else {
@@ -155,7 +150,7 @@ export function getRateXAxisKind(xColumn: string, columns: ColumnPath[], groupBy
   const type = columns.find(column => column.path === col)?.type;
   if (type === 'date' || type === 'datetime') {
     if (!feature || feature === 'year' || feature === 'yearmonth') return 'date';
-    if ((feature === 'week' || feature === 'dayofyear') && groupBy) {
+    if ((feature === 'week' || feature === 'dayofyear' || feature === 'monthday') && groupBy) {
       const group = parseColumnExpression(groupBy);
       if (group.col === col && group.feature === 'year') return 'date';
     }
@@ -164,9 +159,9 @@ export function getRateXAxisKind(xColumn: string, columns: ColumnPath[], groupBy
   }
 }
 
-function rateXPosition(label: string, kind: RateXAxisKind, feature: DateFeature | null): number {
-  if (!label.trim()) return NaN;
-  if (kind === 'number') return Number(label);
+function rateXPosition(label: string | number, kind: RateXAxisKind, feature: DateFeature | null): number {
+  if (!String(label).trim()) return NaN;
+  if (kind === 'number' || feature === 'monthday') return Number(label);
   if (feature === 'week' || feature === 'dayofyear') {
     const ordinal = Number(label);
     const max = feature === 'week' ? 54 : 366;
@@ -174,7 +169,7 @@ function rateXPosition(label: string, kind: RateXAxisKind, feature: DateFeature 
     return ordinal * (feature === 'week' ? millisecondsInWeek : millisecondsInDay);
   }
 
-  const iso = feature === 'year' ? `${label}-01-01` : label;
+  const iso = feature === 'year' ? `${label}-01-01` : String(label);
   const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(iso);
   return parseISO(dateOnly ? `${iso}T00:00:00Z` : iso).getTime();
 }
@@ -193,14 +188,14 @@ function aggregateData(
     cumulative: boolean;
   },
 ): { data: ChartDatum[]; seriesKeys: string[]; positions: number[] } {
-  if (!xCol) return { data: [], seriesKeys: [], positions: [] };
-
   const xExpr = parseColumnExpression(xCol);
   const groupExpr = groupBy ? parseColumnExpression(groupBy) : null;
   const extractValue = makeExtractor(tableName, resolveColumnPath, false);
-  const domain = new Map<string | number, string>();
+  const domain = new Map<string | number, string | number>();
+  const numericX = isIntegerDateFeature(xExpr.feature) || xExpr.feature === 'monthday';
   const getX = (row: Row) => {
     const label = extractValue(row, xExpr);
+    if (numericX && typeof label !== 'number') return undefined;
     const key = rateAxis ? rateXPosition(label, rateAxis, xExpr.feature) : label;
     if (typeof key === 'number' && !Number.isFinite(key)) return undefined;
     if (!domain.has(key)) domain.set(key, label);
@@ -218,7 +213,7 @@ function aggregateData(
     const raw = agg === 'count' ? '' : resolveColumnPath(tableName, row, yCol);
     const value = agg === 'count' ? 1 : strictNumbers ? Number(raw.trim() || NaN) : toNum(raw);
     if (rateAxis && !Number.isFinite(value)) continue;
-    const series = groupExpr ? extractValue(row, groupExpr) : ungroupedKey;
+    const series = groupExpr ? String(extractValue(row, groupExpr)) : ungroupedKey;
     keys.add(series);
     let bucket = groups.get(x);
     if (!bucket) {
@@ -229,8 +224,8 @@ function aggregateData(
   }
 
   const xOrder = [...domain.entries()];
-  if (rateAxis) xOrder.sort(([a], [b]) => Number(a) - Number(b));
-  else if (xExpr.feature) xOrder.sort(([, a], [, b]) => dimSortKey(a, xCol).localeCompare(dimSortKey(b, xCol)));
+  if (rateAxis || numericX) xOrder.sort(([a], [b]) => Number(a) - Number(b));
+  else if (xExpr.feature) xOrder.sort(([, a], [, b]) => dimSortKey(String(a), xCol).localeCompare(dimSortKey(String(b), xCol)));
 
   const seriesKeys = [...keys];
   const data = xOrder.map(([x, label]) => ({
@@ -286,10 +281,26 @@ function applySeriesRates(data: ChartDatum[], positions: number[], index: number
   }
 }
 
+// Skip the leap-day slot when computing elapsed time and running totals for a common year.
+function withoutLeapDay(data: ChartDatum[], positions: number[], series: number) {
+  const leapDay = Date.UTC(MONTH_DAY_YEAR, 1, 29);
+  const points: ChartDatum[] = [];
+  const coordinates: number[] = [];
+  data.forEach((point, i) => {
+    if (point.x === leapDay) {
+      point.values[series] = null;
+      return;
+    }
+    points.push(point);
+    if (positions.length) coordinates.push(positions[i] > leapDay ? positions[i] - millisecondsInDay : positions[i]);
+  });
+  return { data: points, positions: coordinates };
+}
+
 function getRateBucketSize(xColumn: string, columns: ColumnPath[]): number {
   const { col, feature } = parseColumnExpression(xColumn);
   if (feature === 'week') return millisecondsInWeek;
-  if (feature === 'dayofyear' || (!feature && columns.some(column => column.path === col && column.type === 'date'))) {
+  if (feature === 'monthday' || feature === 'dayofyear' || (!feature && columns.some(column => column.path === col && column.type === 'date'))) {
     return millisecondsInDay;
   }
   return 0;
@@ -404,8 +415,8 @@ function fillCenteredBuckets(data: ChartDatum[], positions: number[], xColumn: s
   for (let i = 0; i < positions.length; i++) {
     const position = positions[i];
     while (next < position) {
-      const label = feature === 'week' || feature === 'dayofyear' ? String(next / bucketSize)
-        : new Date(next).toISOString().split('T')[0];
+      const label = feature === 'week' || feature === 'dayofyear' ? next / bucketSize
+        : feature === 'monthday' ? next : new Date(next).toISOString().split('T')[0];
       filledData.push({ x: label, values: data[i].values.map(() => null) });
       filledPositions.push(next);
       next += stride;
@@ -450,7 +461,7 @@ export function buildPlotData(
   resolveColumnPath: (tableName: string, row: Row, path: string) => string,
   { allRows, getColumnPaths }: PlotDataOptions,
 ): { data: ChartDatum[]; seriesKeys: string[]; rateUnit?: string } {
-  if (config.type === 'table') return { data: [], seriesKeys: [] };
+  if (config.type === 'table' || !config.xColumn) return { data: [], seriesKeys: [] };
   const transform = getChartYTransform(config);
   const isRolling = transform === 'rolling';
   const needsRateAxis = isRolling || transform === 'rate';
@@ -475,32 +486,29 @@ export function buildPlotData(
     resolveColumnPath, config.table, { allRows, rateAxis, cumulative: !weightCentered && (cumulative || useRollingTotals) },
   );
 
-  if (useRollingTotals && rateScale) {
-    const bucketSize = getRateBucketSize(config.xColumn, columns);
-    if (weightCentered) {
-      const points = bucketSize ? fillCenteredBuckets(data, positions, config.xColumn, bucketSize) : { data, positions };
-      seriesKeys.forEach((_, index) => applyCenteredAverage(points.data, points.positions, index, rateScale, window, bucketSize));
-      return { data: points.data, seriesKeys, rateUnit: rateScale.label };
+  const bucketSize = useRollingTotals ? getRateBucketSize(config.xColumn, columns) : 0;
+  const points = weightCentered && bucketSize ? fillCenteredBuckets(data, positions, config.xColumn, bucketSize) : { data, positions };
+  const { col, feature } = parseColumnExpression(config.xColumn);
+  const calendarByYear = feature === 'monthday' && config.groupBy === `${col}:year`;
+  seriesKeys.forEach((key, series) => {
+    const { data, positions } = calendarByYear && !isLeapYear(parseISO(`${key}-01-01`))
+      ? withoutLeapDay(points.data, points.positions, series) : points;
+    if (useRollingTotals && rateScale) {
+      if (weightCentered) applyCenteredAverage(data, positions, series, rateScale, window, bucketSize);
+      else applyRollingAverage(data, positions, series, rateScale, window, bucketSize, weightRecent);
+      return;
     }
-    seriesKeys.forEach((_, index) => applyRollingAverage(data, positions, index, rateScale, window, bucketSize, weightRecent));
-    return { data, seriesKeys, rateUnit: rateScale.label };
-  }
-
-  if (cumulative) {
-    seriesKeys.forEach((_, seriesIndex) => {
-      const [first, last] = extent(data, (point, index) => point.values[seriesIndex] !== null ? index : undefined);
+    if (cumulative) {
+      const [first, last] = extent(data, (point, index) => point.values[series] !== null ? index : undefined);
       if (first === undefined || last === undefined) return;
       // cumsum treats missing buckets as zero, so it carries the total across interior gaps.
-      const totals = cumsum(data, point => point.values[seriesIndex]);
-      for (let index = first; index <= last; index++) data[index].values[seriesIndex] = totals[index];
-    });
-  }
+      const totals = cumsum(data, point => point.values[series]);
+      for (let index = first; index <= last; index++) data[index].values[series] = totals[index];
+    }
+    if (rateScale) applySeriesRates(data, positions, series, rateScale, window);
+  });
 
-  if (rateScale) {
-    seriesKeys.forEach((_, index) => applySeriesRates(data, positions, index, rateScale, window));
-  }
-
-  return { data, seriesKeys, rateUnit: rateScale?.label };
+  return { data: points.data, seriesKeys, rateUnit: rateScale?.label };
 }
 
 // ── Pivot table data builder ─────────────────────────────────────────────────
@@ -514,6 +522,31 @@ interface PivotResult {
   rowTotals: Map<string, number>; // rowJoined -> row total
   colTotals: Map<string, number>; // colJoined -> col total
   grandTotal: number;
+  comparisons: Map<string, { previous: string; field: string }>;
+}
+
+const columnOrder = new Intl.Collator(undefined, { numeric: true });
+
+export function pivotPercentChange(previous: number | undefined, current: number | undefined) {
+  if (previous === undefined || previous === 0 || current === undefined) return null;
+  const change = (current - previous) / previous;
+  return Number.isFinite(change) ? change : null;
+}
+
+// Limit the rows before expanding the full set of display columns. The pivot's
+// column aggregates still cover every row that passed the chart filters.
+export function rankPivotRows(pivot: PivotResult, ranking: ChartConfig['tableChangeRanking']) {
+  if (!ranking || !pivot.comparisons.size) return;
+  const [current, { previous }] = Array.from(pivot.comparisons).at(-1)!;
+  const ranked = [];
+  for (const keys of pivot.rowKeys) {
+    const prefix = keys.join('\0') + '\x01';
+    const change = pivotPercentChange(pivot.cells.get(prefix + previous), pivot.cells.get(prefix + current));
+    if (change === null) continue;
+    const score = ranking.order === 'magnitude' ? Math.abs(change) : ranking.order === 'lowest' ? -change : change;
+    ranked.push({ keys, score });
+  }
+  return ranked.sort((a, b) => b.score - a.score).slice(0, ranking.limit).map(row => row.keys);
 }
 
 export function buildPivotTable(
@@ -524,6 +557,7 @@ export function buildPivotTable(
   agg: AggregateFunc,
   resolveColumnPath: (tableName: string, row: Row, path: string) => string,
   tableName: string,
+  compareColumns = false,
 ): PivotResult {
   const extractVal = makeExtractor(tableName, resolveColumnPath, true);
 
@@ -540,8 +574,8 @@ export function buildPivotTable(
   const overall: Aggregate = { value: 0, count: 0 };
 
   for (const row of rows) {
-    const rowVals = rowExprs.map(e => extractVal(row, e));
-    const colVals = colExprs.map(e => extractVal(row, e));
+    const rowVals = rowExprs.map(e => String(extractVal(row, e)));
+    const colVals = colExprs.map(e => String(extractVal(row, e)));
     const rowJoined = rowVals.join('\0');
     const colJoined = colVals.join('\0');
 
@@ -553,6 +587,12 @@ export function buildPivotTable(
     addValue(cellAggregates, cellKey, value, agg);
     addValue(rowAggregates, rowJoined, value, agg);
     if (colExprs.length > 0) addValue(colAggregates, colJoined, value, agg);
+    // With nested columns the outer subtotal is the comparison value. Store
+    // it under its shorter key so missing groups stay distinct from zeroes.
+    if (compareColumns && colExprs.length > 1) {
+      addValue(cellAggregates, `${rowJoined}\x01${colVals[0]}`, value, agg);
+      addValue(colAggregates, colVals[0], value, agg);
+    }
     addToAggregate(overall, value, agg);
   }
 
@@ -562,6 +602,17 @@ export function buildPivotTable(
   const rowTotals = totals(rowAggregates);
   const colTotals = totals(colAggregates);
   const grandTotal = aggregateValue(overall, agg);
+  const colKeys = colKeyOrder.map(k => colKeyMap.get(k)!);
+  const comparisons: PivotResult['comparisons'] = new Map();
+  if (compareColumns && colDims.length) {
+    // Capture comparison order before the renderer applies display sorting.
+    const sortKey = (key: string[]) => dimSortKey(key[0], colDims[0]);
+    colKeys.sort((a, b) => columnOrder.compare(sortKey(a), sortKey(b)));
+    const groups = new Set(colKeys.map(key => key[0]).filter(Boolean));
+    for (const [previous, current] of pairs(groups)) {
+      comparisons.set(current, { previous, field: `_change_${comparisons.size}` });
+    }
+  }
 
   // Derive display labels for dimension headers (strip :feature suffix for header)
   const dimLabel = (d: string) => d.includes(':') ? d.split(':')[0] : d;
@@ -570,7 +621,8 @@ export function buildPivotTable(
     rowDims: rowDims.map(dimLabel),
     colDims: colDims.map(dimLabel),
     rowKeys: rowKeyOrder.map(k => rowKeyMap.get(k)!),
-    colKeys: colKeyOrder.map(k => colKeyMap.get(k)!),
+    colKeys,
+    comparisons,
     cells,
     rowTotals,
     colTotals,

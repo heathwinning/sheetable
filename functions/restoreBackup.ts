@@ -1,5 +1,6 @@
 import { isReportDefinition, reportName } from '../shared/reportTypes';
 import type { ReportDefinition, SheetOrderEntry } from '../shared/reportTypes';
+import { reportGridCells } from '../shared/reportGrid';
 import type { BackupColumn, BackupPayload, BackupTable } from '../shared/backupTypes';
 
 const VALID_TYPES = new Set(['text', 'integer', 'decimal', 'date', 'datetime', 'bool', 'reference', 'image', 'calculated', 'list']);
@@ -118,7 +119,7 @@ export async function restoreBackupBook(
 
   const tableIds: number[] = [];
   const copiedImages = new Map<string, string>();
-  async function copyReportImage(key: string) {
+  async function copyReportImage(key = '') {
     if (!reportImages || !key.startsWith(`${reportImages.sourceBookId}/`)) return key;
     const known = copiedImages.get(key);
     if (known) return known;
@@ -134,10 +135,16 @@ export async function restoreBackupBook(
     if (!reportImages) return;
     for (const block of definition.data.content) {
       if (block.type === 'Cover') {
-        block.props.logo = await copyReportImage(block.props.logo || '');
-      }
-      if (block.type === 'Cover' || block.type === 'Image') {
-        block.props.image = await copyReportImage(block.props.image || '');
+        block.props.logo = await copyReportImage(block.props.logo);
+        block.props.image = await copyReportImage(block.props.image);
+      } else if (block.type === 'Image') {
+        block.props.image = await copyReportImage(block.props.image);
+      } else if (block.type === 'Grid') {
+        for (const cell of reportGridCells) {
+          for (const child of block.props[cell] ?? []) {
+            if (child.type === 'Image') child.props.image = await copyReportImage(child.props.image);
+          }
+        }
       }
     }
   }

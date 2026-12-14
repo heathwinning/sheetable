@@ -1,6 +1,9 @@
 import type { DateFeature } from './types';
+import { differenceInCalendarWeeks } from 'date-fns/differenceInCalendarWeeks';
 import { getDayOfYear } from 'date-fns/getDayOfYear';
+import { getWeekOfMonth } from 'date-fns/getWeekOfMonth';
 import { parseISO } from 'date-fns/parseISO';
+import { startOfYear } from 'date-fns/startOfYear';
 
 export interface ColumnPath {
   path: string;
@@ -18,6 +21,7 @@ export const DATE_FEATURES: { value: DateFeature; label: string; description?: s
   { value: 'weekofmonth', label: 'Week of month', description: 'Sunday-start calendar weeks (1–6). Week 1 contains the first day of the month.' },
   { value: 'dayofweek', label: 'Day of week' },
   { value: 'day', label: 'Day of month' },
+  { value: 'monthday', label: 'Month and day', description: 'Aligns dates across years. Group by Year to compare years side by side. February 29 has its own position.' },
   { value: 'dayofyear', label: 'Day of year', description: 'January 1 is day 1. Leap years have 366 days.' },
   { value: 'hour', label: 'Hour' },
 ];
@@ -52,33 +56,41 @@ export function formatColumnExpression(expression: string, columns: ColumnPath[]
 
 const MONTH_NAME_FORMAT = new Intl.DateTimeFormat(undefined, { month: 'long' });
 const WEEKDAY_NAME_FORMAT = new Intl.DateTimeFormat(undefined, { weekday: 'long' });
+const MONTH_DAY_FORMAT = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+// A leap year gives February 29 its own position and keeps March 1 aligned across years.
+export const MONTH_DAY_YEAR = 2000;
 
-export function applyDateFeature(raw: string, feature: DateFeature): string {
+export function isIntegerDateFeature(feature?: DateFeature | null): boolean {
+  return feature === 'year' || feature === 'monthnum' || feature === 'week' || feature === 'weekofmonth'
+    || feature === 'day' || feature === 'dayofyear';
+}
+
+export function formatMonthDay(value: string | number): string {
+  // Filters and pivot dimensions store keys as strings.
+  return value !== '' && Number.isFinite(Number(value)) ? MONTH_DAY_FORMAT.format(Number(value)) : String(value);
+}
+
+export function applyDateFeature(raw: string, feature: DateFeature): string | number {
   if (!raw.trim()) return '';
   const date = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? parseISO(raw) : new Date(raw);
   if (isNaN(date.getTime())) return raw;
   switch (feature) {
-    case 'year': return String(date.getFullYear());
+    case 'year': return date.getFullYear();
     case 'quarter': return `Q${Math.ceil((date.getMonth() + 1) / 3)}`;
     case 'yearmonth': return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-01`;
     case 'month': return MONTH_NAME_FORMAT.format(date);
-    case 'monthnum': return String(date.getMonth() + 1).padStart(2, '0');
-    case 'week': {
-      const januaryFirst = new Date(date.getFullYear(), 0, 1);
-      return String(Math.ceil((getDayOfYear(date) + januaryFirst.getDay()) / 7)).padStart(2, '0');
-    }
-    case 'weekofmonth': {
-      const firstDay = new Date(date.getFullYear(), date.getMonth(), 1).getDay();
-      return String(Math.ceil((date.getDate() + firstDay) / 7)).padStart(2, '0');
-    }
+    case 'monthnum': return date.getMonth() + 1;
+    case 'week': return differenceInCalendarWeeks(date, startOfYear(date), { weekStartsOn: 0 }) + 1;
+    case 'weekofmonth': return getWeekOfMonth(date, { weekStartsOn: 0 });
     case 'dayofweek': return WEEKDAY_NAME_FORMAT.format(date);
-    case 'day': return String(date.getDate()).padStart(2, '0');
-    case 'dayofyear': return String(getDayOfYear(date)).padStart(3, '0');
+    case 'day': return date.getDate();
+    case 'monthday': return Date.UTC(MONTH_DAY_YEAR, date.getMonth(), date.getDate());
+    case 'dayofyear': return getDayOfYear(date);
     case 'hour': return String(date.getHours()).padStart(2, '0') + ':00';
   }
 }
 
-export function applyColumnExpression(raw: string, expression: string): string {
+export function applyColumnExpression(raw: string, expression: string): string | number {
   const { feature } = parseColumnExpression(expression);
   return feature ? applyDateFeature(raw, feature) : raw;
 }

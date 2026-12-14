@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useCallback } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import Select from './Select';
 import { dialogSelectStyles, gridCellSelectStyles } from './selectStyles';
 import type { UseAppStateReturn } from './useAppState';
@@ -13,6 +13,8 @@ import { AgGridReact } from 'ag-grid-react';
 import { AllCommunityModule, themeQuartz } from 'ag-grid-community';
 import type { ColDef } from 'ag-grid-community';
 import { sharedDefaultColDef } from './gridDefaults';
+import { bookHome, withBook } from './navigation';
+import { useReturnTo } from './useReturnTo';
 import FormatField, { FormatPresetSelect } from './FormatField';
 import { DATE_FORMATS, dateFormatInputValue, getDateFormatPresets, parseDateFormat } from './dateFormatsList';
 
@@ -98,11 +100,10 @@ function guessColumnType(values: string[]): ColumnType {
 
 export const ImportPage: React.FC<ImportPageProps> = ({ state }) => {
   const { tableId, bookId } = useParams<{ tableId: string; bookId?: string }>();
-  const navigate = useNavigate();
   const showAlert = useAlert();
   const isNewTable = !tableId;
-  const bookBase = bookId ? `/book/${encodeURIComponent(bookId)}` : '';
-  const toBookPath = (suffix: string) => `${bookBase}${suffix}`;
+  const schema = tableId ? state.getSchema(tableId) : undefined;
+  const { returnTo, replaceWith } = useReturnTo(tableId && schema ? withBook(bookId, `/table/${encodeURIComponent(tableId)}`) : bookHome(bookId));
 
   // Source data
   const [sourceHeaders, setSourceHeaders] = useState<string[]>([]);
@@ -132,8 +133,6 @@ export const ImportPage: React.FC<ImportPageProps> = ({ state }) => {
   // Which column's ref config dialog is open in new-table grid (-1 = none)
   const [importRefDialogCol, setImportRefDialogCol] = useState<number>(-1);
   const [stripWhitespace, setStripWhitespace] = useState(true);
-
-  const schema = tableId ? state.getSchema(tableId) : undefined;
 
   // Build target column options
   const targetColumnOptions = useMemo(() => {
@@ -746,7 +745,13 @@ export const ImportPage: React.FC<ImportPageProps> = ({ state }) => {
         uniqueKeys: [],
       };
 
-      await state.createTable(newSchema);
+      try {
+        await state.createTable(newSchema);
+      } catch (err) {
+        setImporting(false);
+        showAlert(err instanceof Error ? err.message : 'Could not create the table');
+        return;
+      }
       const newId = newSchema.name;
       setCreatedTableId(newId);
 
@@ -820,12 +825,11 @@ export const ImportPage: React.FC<ImportPageProps> = ({ state }) => {
         }
       }
 
-      // Flush any created reference entries to the server
-      await flushPendingRefInserts();
-
-      // Bulk insert all valid rows via API
-      if (validRows.length > 0 && state.activeBookId) {
-        try {
+      let imported = 0;
+      try {
+        // Persist reference entries before inserting rows that link to them.
+        await flushPendingRefInserts();
+        if (validRows.length > 0 && state.activeBookId) {
           const operations = validRows.map((row, i) => ({
             type: 'insert' as const,
             rowId: String(i + 1),
@@ -834,19 +838,20 @@ export const ImportPage: React.FC<ImportPageProps> = ({ state }) => {
             ),
           }));
           await api.bulkRowOps(state.activeBookId, newId, operations);
+          imported = validRows.length;
           // Reload rows from server to get correct state
           const serverRows = await api.listRows(state.activeBookId, newId);
           state.setRows(newId, serverRows);
-        } catch (err) {
-          console.error('Bulk insert failed:', err);
-          errors.push(`Bulk insert failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
         }
+      } catch (err) {
+        console.error('Could not finish importing:', err);
+        errors.push(`Could not finish importing: ${err instanceof Error ? err.message : 'Unknown error'}`);
       }
 
-      setImportResult({ imported: validRows.length, errors });
+      setImportResult({ imported, errors });
       setImporting(false);
-      if (validRows.length > 0) {
-        navigate(toBookPath(`/table/${encodeURIComponent(newId)}`));
+      if (imported > 0) {
+        replaceWith(withBook(bookId, `/table/${encodeURIComponent(newId)}`));
       }
       return;
     }
@@ -928,12 +933,11 @@ export const ImportPage: React.FC<ImportPageProps> = ({ state }) => {
       }
     }
 
-    // Flush any created reference entries to the server
-    await flushPendingRefInserts();
-
-    // Bulk insert all valid rows via API
-    if (validRows.length > 0 && state.activeBookId) {
-      try {
+    let imported = 0;
+    try {
+      // Persist reference entries before inserting rows that link to them.
+      await flushPendingRefInserts();
+      if (validRows.length > 0 && state.activeBookId) {
         // Get current max _rowId for sequential numbering
         const existingRows = state.getRows(tableId);
         const maxId = Math.max(0, ...existingRows.map(r => Number(r[INTERNAL_ROW_ID]) || 0));
@@ -946,21 +950,22 @@ export const ImportPage: React.FC<ImportPageProps> = ({ state }) => {
           ),
         }));
         await api.bulkRowOps(state.activeBookId, tableId, operations);
+        imported = validRows.length;
         // Reload rows from server
         const serverRows = await api.listRows(state.activeBookId, tableId);
         state.setRows(tableId, serverRows);
-      } catch (err) {
-        console.error('Bulk insert failed:', err);
-        errors.push(`Bulk insert failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
       }
+    } catch (err) {
+      console.error('Could not finish importing:', err);
+      errors.push(`Could not finish importing: ${err instanceof Error ? err.message : 'Unknown error'}`);
     }
 
-    setImportResult({ imported: validRows.length, errors });
+    setImportResult({ imported, errors });
     setImporting(false);
-    if (validRows.length > 0) {
-      navigate(toBookPath(`/table/${encodeURIComponent(tableId)}`));
+    if (imported > 0) {
+      returnTo();
     }
-  }, [tableId, schema, mappings, sourceRows, sourceHeaders, state, resolveReference, createMissingReferences, flushPendingRefInserts, isNewTable, newTableName, newTableColumns, showAlert, navigate, toBookPath, stripWhitespace]);
+  }, [tableId, schema, mappings, sourceRows, sourceHeaders, state, resolveReference, createMissingReferences, flushPendingRefInserts, isNewTable, newTableName, newTableColumns, showAlert, replaceWith, bookId, returnTo, stripWhitespace]);
 
   // For existing table mode, require valid table  
   if (!isNewTable && !schema) {
@@ -968,7 +973,7 @@ export const ImportPage: React.FC<ImportPageProps> = ({ state }) => {
       <div className="import-page">
         <div className="import-card">
           <h2>Table not found</h2>
-          <button className="btn-secondary" onClick={() => navigate(bookBase || '/')}>Back</button>
+          <button className="btn-secondary" onClick={returnTo}>Back</button>
         </div>
       </div>
     );
@@ -992,14 +997,12 @@ export const ImportPage: React.FC<ImportPageProps> = ({ state }) => {
     ? newTableColumns.filter(c => c.enabled)
     : mappings.filter(m => m.enabled && m.targetColumn);
 
-  const goToTableId = isNewTable ? createdTableId : tableId;
-
   return (
     <div className="import-page">
       <div className="import-card">
         <div className="import-header">
           <h2>{isNewTable ? 'Import into New Table' : `Import into ${schema!.name}`}</h2>
-          <button className="btn-secondary" onClick={() => navigate(tableId ? toBookPath(`/table/${encodeURIComponent(tableId)}`) : (bookBase || '/'))}>
+          <button className="btn-secondary" onClick={returnTo} disabled={importing}>
             Cancel
           </button>
         </div>
@@ -1400,14 +1403,15 @@ export const ImportPage: React.FC<ImportPageProps> = ({ state }) => {
                 </div>
               )}
             </div>
-            {goToTableId && (
+            {createdTableId && (
               <button
                 className="btn-primary"
-                onClick={() => navigate(toBookPath(`/table/${encodeURIComponent(goToTableId)}`))}
+                onClick={() => replaceWith(withBook(bookId, `/table/${encodeURIComponent(createdTableId)}`))}
               >
                 Go to Table
               </button>
             )}
+            {!isNewTable && <button className="btn-primary" onClick={returnTo}>Done</button>}
           </div>
         )}
       </div>

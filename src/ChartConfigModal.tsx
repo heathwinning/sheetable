@@ -110,6 +110,13 @@ const TOTAL_POSITION_OPTIONS = [
   { value: 'end', label: 'At end' },
 ];
 
+const TABLE_CHANGE_RANKING_OPTIONS = [
+  { value: 'all', label: 'All rows' },
+  { value: 'magnitude', label: 'Largest changes' },
+  { value: 'highest', label: 'Highest % change' },
+  { value: 'lowest', label: 'Lowest % change' },
+] as const;
+
 const FILTER_TYPE_OPTIONS: { value: ChartFilterType; label: string }[] = [
   { value: 'multi', label: 'Multi-select' },
   { value: 'single', label: 'Single select' },
@@ -161,7 +168,10 @@ export const ChartConfigModal: FC<{
   const showValueFormat = usesRateAxis || (needsYCol && !!draft.yColumn);
   const xColumnLabel = hasAxes ? 'X column' : 'Slice column';
   const yColumnLabel = hasAxes ? 'Y column' : 'Value column';
-  const canSave = (isTableType
+  const showComparison = isTableType && !!draft.tableColumns?.[0];
+  const ranking = showComparison && draft.tablePercentChange ? draft.tableChangeRanking : undefined;
+  const validLimit = !ranking || (Number.isSafeInteger(ranking.limit) && ranking.limit > 0);
+  const canSave = validLimit && (isTableType
     ? !!draft.tableRows?.length && draft.tableRows.every(Boolean) && (draft.tableColumns ?? []).every(Boolean)
     : !!draft.xColumn) && (!needsYCol || !!draft.yColumn) && !invalidRate && (!isRolling || !!rollingWindow);
 
@@ -261,6 +271,59 @@ export const ChartConfigModal: FC<{
                   onChange={(dims, sorts) => setDraft(d => ({ ...d, tableColumns: dims, tableColDimSort: sorts }))}
                 />
               </div>
+              {showComparison && (
+                <div className="chart-config-field">
+                  <label className="chart-config-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={draft.tablePercentChange ?? false}
+                      onChange={e => set('tablePercentChange', e.target.checked)}
+                    />
+                    Show % change
+                  </label>
+                  {draft.tablePercentChange && (
+                    <>
+                      <p className="chart-config-hint">
+                        Compares each total with the previous one in ascending order of the first column dimension.
+                      </p>
+                      <div className="chart-config-pair">
+                        <div className="chart-config-field">
+                          <label className="app-dialog-label" htmlFor={id + '-change-ranking'}>Rank by last comparison</label>
+                          <Select
+                            inputId={id + '-change-ranking'}
+                            styles={dialogSelectStyles}
+                            isSearchable={false}
+                            value={TABLE_CHANGE_RANKING_OPTIONS.find(option => option.value === (draft.tableChangeRanking?.order ?? 'all'))}
+                            options={TABLE_CHANGE_RANKING_OPTIONS}
+                            onChange={option => setDraft(d => ({
+                              ...d,
+                              tableChangeRanking: !option || option.value === 'all'
+                                ? undefined
+                                : { order: option.value, limit: d.tableChangeRanking?.limit ?? 10 },
+                            }))}
+                          />
+                        </div>
+                        {ranking && (
+                          <div className="chart-config-field">
+                            <label className="app-dialog-label" htmlFor={id + '-change-limit'}>Row limit</label>
+                            <input
+                              id={id + '-change-limit'}
+                              className="app-dialog-input"
+                              type="number"
+                              min={1}
+                              step={1}
+                              required
+                              aria-invalid={!validLimit}
+                              value={Number.isNaN(ranking.limit) ? '' : ranking.limit}
+                              onChange={e => set('tableChangeRanking', { ...ranking, limit: e.target.valueAsNumber })}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
               <div className="chart-config-field">
                 <label className="app-dialog-label" htmlFor={id + '-total-position'}>Total &amp; subtotal position</label>
                 <Select
@@ -353,7 +416,7 @@ export const ChartConfigModal: FC<{
             {hasAxes && (invalidRate || awaitingRateX) && (
               <p className="chart-config-hint" id={id + '-aggregate-hint'}>
                 Choose a numeric X column or set a date column to Raw value, Year, or Year-Month.
-                Week of year and Day of year also work when grouped by Year of the same date column.
+                Week of year, Day of year, and Month and day also work when grouped by Year of the same date column.
               </p>
             )}
             {yTransform === 'cumulative' && (
@@ -471,7 +534,11 @@ export const ChartConfigModal: FC<{
         </div>
         <footer className="chart-config-footer">
           <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
-          <button type="button" className="btn-primary" onClick={() => onSave(draft)} disabled={!canSave}>
+          <button type="button" className="btn-primary" onClick={() => onSave({
+            ...draft,
+            tablePercentChange: showComparison ? draft.tablePercentChange : undefined,
+            tableChangeRanking: ranking,
+          })} disabled={!canSave}>
             {isNew ? 'Add Chart' : 'Save'}
           </button>
         </footer>

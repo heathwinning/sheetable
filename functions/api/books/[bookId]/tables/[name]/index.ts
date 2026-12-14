@@ -27,19 +27,45 @@ export const onRequestPatch: PagesFunction<Env, 'bookId' | 'name', RequestData> 
     stmts.push(
       context.env.DB.prepare('UPDATE _tables SET name = ? WHERE id = ?').bind(newName, table.id),
       context.env.DB.prepare(
-        `UPDATE _report_sheets AS report
-         SET definition = json_set(definition, '$.data.content', (
-           SELECT json_group_array(json(CASE
-             WHEN json_extract(block.value, '$.type') = 'Table' AND json_extract(block.value, '$.props.table') = ?
-             THEN json_set(block.value, '$.props.table', ?)
-             ELSE block.value END))
-           FROM json_each(report.definition, '$.data.content') AS block
-         )), revision = revision + 1
-         WHERE report.book_id = ? AND EXISTS (
-           SELECT 1 FROM json_each(report.definition, '$.data.content') AS block
-           WHERE json_extract(block.value, '$.type') = 'Table' AND json_extract(block.value, '$.props.table') = ?
-         )`
-      ).bind(name, newName, bookId, name),
+        `WITH RECURSIVE reports AS (
+           SELECT id, definition FROM _report_sheets WHERE book_id = ?
+         ), candidates AS (
+           SELECT reports.id AS report_id, root.value AS block,
+                  '$.data.content[' || root.key || ']' AS path
+           FROM reports JOIN json_each(reports.definition, '$.data.content') AS root
+           UNION ALL
+           SELECT reports.id AS report_id, child.value AS block,
+                  '$.data.content[' || root.key || '].props.' || slot.key || '[' || child.key || ']' AS path
+           FROM reports
+           JOIN json_each(reports.definition, '$.data.content') AS root
+           JOIN json_each(root.value, '$.props') AS slot
+           JOIN json_each(CASE WHEN slot.type = 'array' THEN slot.value ELSE '[]' END) AS child
+           WHERE json_extract(root.value, '$.type') = 'Grid'
+             AND slot.key GLOB 'cell_[0-5]_[0-5]'
+         ), matches AS (
+           SELECT report_id, path,
+                  row_number() OVER (PARTITION BY report_id ORDER BY path) AS step,
+                  count(*) OVER (PARTITION BY report_id) AS total
+           FROM candidates
+           WHERE json_extract(block, '$.type') = 'Table'
+             AND json_extract(block, '$.props.table') = ?
+         ), rewrite(report_id, step, total, definition) AS (
+           SELECT matches.report_id, matches.step, matches.total,
+                  json_set(reports.definition, matches.path || '.props.table', ?)
+           FROM matches JOIN reports ON reports.id = matches.report_id
+           WHERE matches.step = 1
+           UNION ALL
+           SELECT rewrite.report_id, matches.step, matches.total,
+                  json_set(rewrite.definition, matches.path || '.props.table', ?)
+           FROM rewrite JOIN matches
+             ON matches.report_id = rewrite.report_id AND matches.step = rewrite.step + 1
+         ), final AS (
+           SELECT report_id, definition FROM rewrite WHERE step = total
+         )
+         UPDATE _report_sheets
+         SET definition = final.definition, revision = revision + 1
+         FROM final WHERE _report_sheets.id = final.report_id`
+      ).bind(bookId, name, newName, newName),
     );
   }
 

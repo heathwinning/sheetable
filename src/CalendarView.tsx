@@ -10,12 +10,13 @@ import { AgendaFilterDialog, type AgendaFilters } from './AgendaFilterDialog';
 import { RecordCard } from './RecordCard';
 import { resolveRefLabel } from './RefListEditor';
 import { parseListItems } from './listValue';
+import { useHistoryOverlay } from './useHistoryOverlay';
 
 const DEFAULT_RESOLVE = (_row: Row, _path: string): string => '';
 
 // Simplified event type (no BigCalendar dependency)
 interface CalEvent {
-  id: unknown;
+  id: string;
   title: string;
   start: Date;
   allDay: boolean;
@@ -45,12 +46,7 @@ interface CalendarViewProps {
 
 const isImageColumn = (c: ColumnDef) => c.type === 'image' || (c.type === 'list' && c.listOf === 'image');
 
-interface DialogState {
-  open: boolean;
-  title: string;
-  initialValues: Row;
-  rowIndex?: number; // defined when editing an existing row
-}
+type CalendarEntry = { rowId: string } | { date: string };
 
 export const CalendarView: React.FC<CalendarViewProps> = ({
   schema, rows, dateColumn, onDateColumnChange,
@@ -63,21 +59,36 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   onDisplayColumnNamesChange,
   showInlineConfig = true,
 }) => {
-  const [viewMode, setViewModeRaw] = useState<'calendar' | 'agenda'>(() => {
+  const scope = JSON.stringify([bookId, schema.name]);
+  const { value: entryOverlay, open: pushEntry, close: closeEntry } = useHistoryOverlay<{ scope: string; entry: CalendarEntry }>('calendarEntry');
+  const { value: dayOverlay, open: pushDay, close: closeDay } = useHistoryOverlay<{ scope: string; date: string }>('calendarDay');
+  const entry = entryOverlay?.scope === scope ? entryOverlay.entry : undefined;
+  const selectedDay = dayOverlay?.scope === scope ? dayOverlay.date : undefined;
+  const agendaDateFilter = selectedDay ? parseISO(selectedDay) : null;
+  const rowIndex = entry && 'rowId' in entry
+    ? rows.findIndex(row => row[INTERNAL_ROW_ID] === entry.rowId)
+    : -1;
+  const entryRow = rows[rowIndex];
+  const newEntryDate = entry && 'date' in entry && !readOnly && onCreateRow ? entry.date : undefined;
+
+  const [preferredMode, setPreferredMode] = useState<'calendar' | 'agenda'>(() => {
     if (!configKey) return 'calendar';
     const saved = localStorage.getItem(`sheetable-cal-mode-${configKey}`);
     return saved === 'agenda' ? 'agenda' : 'calendar';
   });
-  const setViewMode = (mode: 'calendar' | 'agenda') => {
-    setViewModeRaw(mode);
-    if (configKey) localStorage.setItem(`sheetable-cal-mode-${configKey}`, mode);
-  };
-  const [dialog, setDialog] = useState<DialogState>({ open: false, title: '', initialValues: {} });
+  const viewMode = agendaDateFilter ? 'agenda' : preferredMode;
   const [colPickerOpen, setColPickerOpen] = useState(false);
   const colPickerRef = useRef<HTMLDivElement>(null);
-  const [agendaDateFilter, setAgendaDateFilter] = useState<Date | null>(null);
   const [agendaFilters, setAgendaFilters] = useState<AgendaFilters>({ search: '', from: '', through: '' });
-  const [agendaFiltersOpen, setAgendaFiltersOpen] = useState(false);
+  const [agendaFiltersOpen, setAgendaFiltersOpen] = useState<{ day: string | undefined } | false>(false);
+  if (agendaFiltersOpen && agendaFiltersOpen.day !== selectedDay) setAgendaFiltersOpen(false);
+
+  const setViewMode = (mode: 'calendar' | 'agenda') => {
+    setPreferredMode(mode);
+    if (configKey) localStorage.setItem(`sheetable-cal-mode-${configKey}`, mode);
+    setAgendaFiltersOpen(false);
+    if (agendaDateFilter) closeDay();
+  };
 
   // Columns available for display on event chips (all non-date, non-internal)
   const displayableColumns = useMemo(
@@ -217,61 +228,44 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const hasPicker = dateColumns.length > 1;
 
   const handleSelectSlot = (date: Date) => {
-    // Clicking a date number drills into agenda for that specific day.
-    setAgendaDateFilter(date);
-    // Temporary mode switch only; don't persist to localStorage.
-    setViewModeRaw('agenda');
+    pushDay({ scope, date: format(date, 'yyyy-MM-dd') });
   };
 
   const handleCreateEntry = (date: Date) => {
     if (readOnly || !onCreateRow) return;
-
-    const initialValues: Row = {};
-    for (const col of schema.columns) {
-      if (col.name === INTERNAL_ROW_ID) continue;
-      if (col.name === dateColumn) {
-        initialValues[col.name] = col.type === 'date'
-          ? format(date, 'yyyy-MM-dd')
-          : format(date, "yyyy-MM-dd'T'00:00");
-      } else {
-        initialValues[col.name] = '';
-      }
-    }
-
-    setDialog({ open: true, title: 'New Entry', initialValues });
+    pushEntry({ scope, entry: { date: format(date, 'yyyy-MM-dd') } });
   };
 
   const handleSelectEvent = (ev: CalEvent) => {
-    const row = ev.resource;
-    if (!row) return;
-    const rowIndex = rows.findIndex(r => r[INTERNAL_ROW_ID] === row[INTERNAL_ROW_ID]);
-    if (rowIndex < 0) return;
-    const initialValues: Row = {};
-    for (const col of schema.columns) {
-      if (col.name === INTERNAL_ROW_ID) continue;
-      initialValues[col.name] = row[col.name] ?? '';
-    }
-    setDialog({ open: true, title: 'Edit Entry', initialValues, rowIndex });
+    const rowId = ev.resource?.[INTERNAL_ROW_ID];
+    if (rowId) pushEntry({ scope, entry: { rowId } });
   };
 
+  const initialValues = entryRow ?? (newEntryDate ? Object.fromEntries(
+    schema.columns.filter(col => col.name !== INTERNAL_ROW_ID).map(col => [
+      col.name,
+      col.name === dateColumn ? (isDateOnly ? newEntryDate : `${newEntryDate}T00:00`) : '',
+    ]),
+  ) : undefined);
+
   const handleDialogSave = (values: Row): ValidationError[] => {
-    if (dialog.rowIndex !== undefined && onUpdateField) {
+    if (entryRow && onUpdateField) {
       // Edit mode: apply each changed field
       let errs: ValidationError[] = [];
       for (const col of schema.columns) {
         if (col.name === INTERNAL_ROW_ID) continue;
         const newVal = values[col.name] ?? '';
-        const oldVal = rows[dialog.rowIndex]?.[col.name] ?? '';
+        const oldVal = entryRow[col.name] ?? '';
         if (newVal !== oldVal) {
-          errs = onUpdateField(dialog.rowIndex, col.name, newVal);
+          errs = onUpdateField(rowIndex, col.name, newVal);
           if (errs.length > 0) return errs;
         }
       }
-      setDialog(d => ({ ...d, open: false }));
+      closeEntry();
       return [];
-    } else if (onCreateRow) {
+    } else if (newEntryDate && onCreateRow) {
       const errs = onCreateRow(values);
-      if (errs.length === 0) setDialog(d => ({ ...d, open: false }));
+      if (errs.length === 0) closeEntry();
       return errs;
     }
     return [];
@@ -286,8 +280,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             <button
               className="calendar-toolbar-btn"
               onClick={() => {
-                setAgendaDateFilter(null);
-                setViewModeRaw('calendar');
+                setPreferredMode('calendar');
+                setAgendaFiltersOpen(false);
+                closeDay();
               }}
               title="Return to calendar view"
             >
@@ -377,7 +372,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               type="button"
               className={`calendar-toolbar-btn ${agendaFilterCount ? 'active' : ''}`}
               aria-haspopup="dialog"
-              onClick={() => setAgendaFiltersOpen(true)}
+              onClick={() => setAgendaFiltersOpen({ day: selectedDay })}
             >
               {agendaFilterCount ? `Filters (${agendaFilterCount})` : 'Filters'}
             </button>
@@ -390,19 +385,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           <div className="calendar-toolbar-segmented" role="group" aria-label="View mode">
             <button
               className={`calendar-toolbar-btn calendar-toolbar-segment-btn ${viewMode === 'calendar' ? 'active' : ''}`}
-              onClick={() => {
-                setAgendaDateFilter(null);
-                setViewMode('calendar');
-              }}
+              onClick={() => setViewMode('calendar')}
             >
               Calendar
             </button>
             <button
               className={`calendar-toolbar-btn calendar-toolbar-segment-btn ${viewMode === 'agenda' ? 'active' : ''}`}
-              onClick={() => {
-                setAgendaDateFilter(null);
-                setViewMode('agenda');
-              }}
+              onClick={() => setViewMode('agenda')}
             >
               Agenda
             </button>
@@ -410,14 +399,17 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         </div>
       </div>
 
-      {viewMode === 'calendar' ? (
-        <CalendarScrollView
-          events={events}
-          year={selectedYear}
-          onSelectDateNumber={handleSelectSlot}
-          onSelectEvent={(scrollEv) => handleSelectEvent(scrollEv as CalEvent)}
-        />
-      ) : (
+      {preferredMode === 'calendar' && (
+        <div style={{ display: agendaDateFilter ? 'none' : 'flex', flex: 1, minHeight: 0 }}>
+          <CalendarScrollView
+            events={events}
+            year={selectedYear}
+            onSelectDateNumber={handleSelectSlot}
+            onSelectEvent={(scrollEv) => handleSelectEvent(scrollEv as CalEvent)}
+          />
+        </div>
+      )}
+      {viewMode === 'agenda' && (
         <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '12px 16px 24px', maxWidth: 720, margin: '0 auto', width: '100%', boxSizing: 'border-box', color: 'var(--color-text)' }}>
           <AgendaView
             events={agendaEvents}
@@ -441,17 +433,18 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           onClose={() => setAgendaFiltersOpen(false)}
         />
       )}
-      {dialog.open && (
+      {initialValues && (
         <RecordCard
+          key={JSON.stringify(entry)}
           schema={schema}
-          title={dialog.title}
-          initialValues={dialog.initialValues}
+          title={entryRow ? 'Edit Entry' : 'New Entry'}
+          initialValues={initialValues}
           onSave={handleDialogSave}
-          onClose={() => setDialog(d => ({ ...d, open: false }))}
+          onClose={closeEntry}
           getReferenceRows={getReferenceRows ?? (() => [])}
           resolveColumnPath={resolveReferencePath}
           bookId={bookId}
-          readOnly={dialog.rowIndex !== undefined ? (readOnly || !onUpdateField) : (readOnly || !onCreateRow)}
+          readOnly={readOnly || (entryRow ? !onUpdateField : !onCreateRow)}
         />
       )}
     </div>

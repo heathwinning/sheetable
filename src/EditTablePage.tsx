@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { autoUpdate, flip, hide, shift, size, useFloating } from '@floating-ui/react-dom';
-import { useNavigate, useParams, useLocation } from 'react-router-dom';
+import { useParams, useLocation } from 'react-router-dom';
 import Select from './Select';
 import { dialogSelectStyles } from './selectStyles';
 import FormatField, { FormatPresetSelect } from './FormatField';
@@ -17,6 +17,8 @@ import type { CustomCellEditorProps } from 'ag-grid-react';
 import { previewMigration, applyMigration, previewExtract } from './typeMigration';
 import type { MigrationPreview } from './typeMigration';
 import { sharedDefaultColDef } from './gridDefaults';
+import { bookHome, withBook } from './navigation';
+import { useReturnTo } from './useReturnTo';
 import { canKeepColumnFormat, getColumnFormatPresets, getColumnFormatTemplate } from './columnDisplayFormat';
 import * as api from './api';
 
@@ -372,15 +374,14 @@ interface EditTablePageProps {
 
 export const EditTablePage: React.FC<EditTablePageProps> = ({ state }) => {
   const { tableId, bookId } = useParams<{ tableId: string; bookId?: string }>();
-  const navigate = useNavigate();
   const location = useLocation();
   const locationState = location.state as { pendingView?: { name: string; type: string }; tableName?: string; returnTo?: string } | null;
   const pendingView = locationState?.pendingView;
   const { showDialog } = useDialog();
   const isCreate = !tableId;
   const schema = tableId ? state.getSchema(tableId) : undefined;
-  const bookBase = bookId ? `/book/${encodeURIComponent(bookId)}` : '';
-  const toBookPath = (suffix: string) => `${bookBase}${suffix}`;
+  const tablePath = tableId && schema ? withBook(bookId, `/table/${encodeURIComponent(tableId)}`) : bookHome(bookId);
+  const { returnTo, replaceWith } = useReturnTo(locationState?.returnTo ?? tablePath);
 
   const [tableName, setTableName] = useState(schema?.name ?? locationState?.tableName ?? '');
   const [columns, setColumns] = useState<ColumnDef[]>(
@@ -398,6 +399,7 @@ export const EditTablePage: React.FC<EditTablePageProps> = ({ state }) => {
     () => schema?.draftRowPosition ?? 'bottom'
   );
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'success' | 'info'; message: string } | null>(null);
 
   // Sync local state when schema loads asynchronously
@@ -874,7 +876,7 @@ export const EditTablePage: React.FC<EditTablePageProps> = ({ state }) => {
       <div className="edit-table-page">
         <div className="edit-table-card">
           <h2>Table not found</h2>
-          <button className="btn-secondary" onClick={() => navigate(bookBase || '/')}>
+          <button className="btn-secondary" onClick={returnTo}>
             Back
           </button>
         </div>
@@ -1384,18 +1386,21 @@ export const EditTablePage: React.FC<EditTablePageProps> = ({ state }) => {
       calculatedColumns: undefined,
     };
 
-    if (isCreate) {
-      if (pendingView) {
+    setSaving(true);
+    try {
+      if (!tableId) {
         await state.createTable(newSchema);
-        await state.createViewSheet(pendingView.name, trimmedName, pendingView.type as 'calendar');
-        navigate(toBookPath(`/view/${encodeURIComponent(pendingView.name)}`), { replace: true });
-      } else {
-        state.createTable(newSchema);
-        navigate(toBookPath(`/table/${encodeURIComponent(trimmedName)}`), { replace: true });
+        if (pendingView) {
+          await state.createViewSheet(pendingView.name, trimmedName, pendingView.type as 'calendar');
+          replaceWith(withBook(bookId, `/view/${encodeURIComponent(pendingView.name)}`));
+        } else {
+          replaceWith(withBook(bookId, `/table/${encodeURIComponent(trimmedName)}`));
+        }
+        return;
       }
-    } else {
+
       // Propagate simple index-based column renames before applying the schema.
-      if (schema && tableId) {
+      if (schema) {
         const oldColumns = schema.columns;
         const nextColumns = newSchema.columns;
         const max = Math.min(oldColumns.length, nextColumns.length);
@@ -1408,20 +1413,21 @@ export const EditTablePage: React.FC<EditTablePageProps> = ({ state }) => {
       }
 
       // Apply schema update
-      state.updateSchema(tableId!, newSchema);
+      await state.updateSchema(tableId, newSchema);
 
       // Rename table if name changed
-      const finalName = trimmedName !== tableId ? trimmedName : tableId!;
       if (trimmedName !== tableId) {
-        state.renameTable(tableId!, trimmedName);
+        await state.renameTable(tableId, trimmedName);
+        if (!locationState?.returnTo) {
+          replaceWith(withBook(bookId, `/table/${encodeURIComponent(trimmedName)}`));
+          return;
+        }
       }
-      if (locationState?.returnTo) {
-        navigate(locationState.returnTo, { replace: true });
-      } else if (trimmedName !== tableId) {
-        navigate(toBookPath(`/table/${encodeURIComponent(finalName)}`), { replace: true });
-      } else {
-        navigate(toBookPath(`/table/${encodeURIComponent(finalName)}`));
-      }
+      returnTo();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save the table');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -1437,8 +1443,15 @@ export const EditTablePage: React.FC<EditTablePageProps> = ({ state }) => {
       buttons,
     });
     if (result === 'delete') {
-      state.deleteTable(tableId);
-      navigate(bookBase || '/');
+      setSaving(true);
+      try {
+        await state.deleteTable(tableId);
+        replaceWith(bookHome(bookId));
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Could not delete the table');
+      } finally {
+        setSaving(false);
+      }
     }
   };
 
@@ -1447,8 +1460,8 @@ export const EditTablePage: React.FC<EditTablePageProps> = ({ state }) => {
       <div className="edit-table-card">
         <div className="edit-table-header">
           <h2>{isCreate ? 'New Table' : 'Edit Table'}</h2>
-          <button className="btn-secondary btn-sm" onClick={() => navigate(locationState?.returnTo ?? (tableId ? toBookPath(`/table/${encodeURIComponent(tableId)}`) : (bookBase || '/')))}>
-            {isCreate ? '← Back' : '← Back to Table'}
+          <button className="btn-secondary btn-sm" onClick={returnTo} disabled={saving}>
+            ← Back
           </button>
         </div>
 
@@ -1673,16 +1686,16 @@ export const EditTablePage: React.FC<EditTablePageProps> = ({ state }) => {
         )}
 
         <div className="edit-table-actions">
-          <button className="btn-secondary" onClick={() => navigate(locationState?.returnTo ?? (tableId ? toBookPath(`/table/${encodeURIComponent(tableId)}`) : (bookBase || '/')))}>
+          <button className="btn-secondary" onClick={returnTo} disabled={saving}>
             Cancel
           </button>
           {!isCreate && (
-            <button className="btn-danger" onClick={handleDelete}>
+            <button className="btn-danger" onClick={handleDelete} disabled={saving}>
               Delete Table
             </button>
           )}
           <div style={{ flex: 1 }} />
-          <button className="btn-primary" onClick={() => { void handleSave(); }}>
+          <button className="btn-primary" onClick={() => { void handleSave(); }} disabled={saving}>
             {isCreate ? 'Create Table' : 'Save Changes'}
           </button>
         </div>

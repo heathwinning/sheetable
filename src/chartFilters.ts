@@ -1,6 +1,6 @@
 import { parseISO } from 'date-fns/parseISO';
 import { startOfDay } from 'date-fns/startOfDay';
-import { applyDateFeature, formatColumnExpression, parseColumnExpression } from './columnExpressions';
+import { applyDateFeature, formatColumnExpression, getFeature, isIntegerDateFeature, parseColumnExpression } from './columnExpressions';
 import type { ColumnPath } from './columnExpressions';
 import type { ChartConfig, ChartFilterConfig, Row } from './types';
 
@@ -23,7 +23,7 @@ export function getChartRangeKind(expression: string, columns: ColumnPath[]): Ch
   const type = columns.find(column => column.path === col)?.type;
   if (type === 'date' || type === 'datetime') {
     if (!feature || feature === 'yearmonth') return 'date';
-    if (['year', 'monthnum', 'week', 'weekofmonth', 'day', 'dayofyear'].includes(feature)) return 'number';
+    if (isIntegerDateFeature(feature)) return 'number';
   }
   if (!feature && (type === 'integer' || type === 'decimal' || type === 'calculated')) return 'number';
 }
@@ -55,7 +55,9 @@ export function getInitialChartFilterValues(charts: ChartConfig[]): Record<strin
   const initial: Record<string, ChartFilterValues> = {};
   for (const { id, table, filterColumn, filterValue } of charts) {
     if (filterColumn && filterValue) {
-      initial[id] = { [filterKey(table, filterColumn, { type: 'multi' })]: { values: [filterValue] } };
+      // Older charts saved padded date parts such as day-of-year "009".
+      const value = isIntegerDateFeature(getFeature(filterColumn)) ? filterValue.replace(/^0+(?=\d)/, '') : filterValue;
+      initial[id] = { [filterKey(table, filterColumn, { type: 'multi' })]: { values: [value] } };
     }
   }
   return initial;
@@ -76,7 +78,7 @@ function filterValueReader(table: string, expression: string, resolve: ResolveCo
   const { col, feature } = parseColumnExpression(expression);
   return (row: Row) => {
     const value = resolve(table, row, col);
-    return (feature ? applyDateFeature(value, feature) : value).trim();
+    return String(feature ? applyDateFeature(value, feature) : value).trim();
   };
 }
 

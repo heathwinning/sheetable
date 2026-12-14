@@ -1,4 +1,6 @@
 import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react';
+import { group } from 'd3-array';
+import { utcTicks } from 'd3-time';
 import { parseISO } from 'date-fns/parseISO';
 import { useSheetRows } from './useSheetRows';
 import { useParams, useSearchParams } from 'react-router-dom';
@@ -19,12 +21,12 @@ import type { SelectionStats } from './SelectionSumBar';
 import type { UseAppStateReturn } from './useAppState';
 import type { ChartConfig, ChartLayoutItem, Row } from './types';
 import { applyChartValueFormat } from './chartFormat';
-import { buildPivotTable, buildPlotData, dimSortKey, getChartRollingWindow, getChartYTransform, type ChartDatum } from './chartData';
+import { buildPivotTable, buildPlotData, pivotPercentChange, rankPivotRows, dimSortKey, getChartRollingWindow, getChartYTransform, type ChartDatum } from './chartData';
 import { ChartConfigModal } from './ChartConfigModal';
 import { ChartFilterControl } from './ChartFilterControl';
 import { applyChartFilters, getChartFilters, getChartFilterValues, getInitialChartFilterValues } from './chartFilters';
 import type { ChartFilter, ChartFilterValues } from './chartFilters';
-import { DATE_FEATURES, getFeature, stripFeature } from './columnExpressions';
+import { DATE_FEATURES, formatMonthDay, getFeature, isIntegerDateFeature, stripFeature } from './columnExpressions';
 
 const RGL = WidthProvider(GridLayout);
 const CHART_COLORS = ['#6366f1', '#22d3ee', '#f59e0b', '#10b981', '#ef4444', '#8b5cf6', '#f97316', '#06b6d4'];
@@ -37,16 +39,25 @@ function formatValue(n: number, config: Pick<ChartConfig, 'valueFormat' | 'yModi
   return applyChartValueFormat(n, config);
 }
 
-// helper: format a pivot display value (handles yearmonth -> MMM YYYY)
+// Display calendar labels without changing the keys used for grouping and sorting.
 function fmtDimVal(val: string, dim: string): string {
+  if (dim.endsWith(':monthday') && val) return formatMonthDay(val);
   if (dim.endsWith(':yearmonth')) {
-    const d = new Date(val);
-    if (!isNaN(d.getTime())) return d.toLocaleString('default', { month: 'short', year: 'numeric' });
+    const d = parseISO(val);
+    if (!isNaN(d.getTime())) return MONTH_YEAR_FORMAT.format(d);
   }
   return val || '—';
 }
 
 // ── Chart renderer ───────────────────────────────────────────────────────────
+
+const percentFormat = new Intl.NumberFormat(undefined, {
+  style: 'percent', signDisplay: 'exceptZero', minimumFractionDigits: 1, maximumFractionDigits: 1,
+});
+
+function formatChange(value: unknown) {
+  return typeof value === 'number' ? percentFormat.format(value) : '—';
+}
 
 // ── Pivot Table Grid ──────────────────────────────────────────────────────────
 
@@ -63,6 +74,12 @@ const PivotTableGrid: React.FC<{
   const colOrderRef = useRef<string[]>([]);
 
   const pivotGridTheme = themeQuartz.withParams({
+    backgroundColor: 'var(--color-surface)',
+    foregroundColor: 'var(--color-text)',
+    headerBackgroundColor: 'var(--color-surface-2)',
+    borderColor: 'var(--color-border)',
+    rowHoverColor: 'var(--color-cell-editing)',
+    columnBorder: true,
     cellHorizontalPaddingScale: 0.5,
     headerFontSize: 11,
     fontSize: 12,
@@ -286,7 +303,8 @@ function ReportPivotTable({ config, colDefs, rowData, totalRow }: {
               const value = row[field];
               if (!numeric && field === '_dim_0') return <th key={field} scope="row">{String(value ?? '')}</th>;
               return <td key={field} className={numeric ? 'report-pivot-value' : undefined}>
-                {typeof value === 'number' ? formatValue(value, config) : String(value ?? '')}
+                {field.startsWith('_change_') ? formatChange(value)
+                  : typeof value === 'number' ? formatValue(value, config) : String(value ?? '')}
               </td>;
             })}
           </tr>
@@ -320,7 +338,7 @@ const ChartRendererInner: React.FC<{
         </div>
       );
     }
-    const pivot = buildPivotTable(rows, rowDims, colDims, config.yColumn, config.aggregate, resolveColumnPath, config.table);
+    const pivot = buildPivotTable(rows, rowDims, colDims, config.yColumn, config.aggregate, resolveColumnPath, config.table, config.tablePercentChange);
 
     // Apply row ordering — per-dimension sort takes priority over legacy rowOrder
     const rowDimSort = config.tableRowDimSort ?? [];
@@ -400,90 +418,40 @@ const ChartRendererInner: React.FC<{
     const valueFormatter = (p: { value: number | null | undefined }) =>
       p.value !== null && p.value !== undefined ? formatValue(p.value, config) : '';
 
-    // Precompute subtotal fields for each group prefix at non-leaf levels
-    // field key: `_subtotal_<prefix joined with \x01>`; value: array of _col_N indices in that group
-    const subtotalMap = new Map<string, number[]>();
-    if (hasColDims && colDims.length > 1) {
-      const prefixSeen = new Set<string>();
-      for (const ck of pivot.colKeys) {
-        for (let lvl = 0; lvl < colDims.length - 1; lvl++) {
-          const prefix = ck.slice(0, lvl + 1);
-          const stKey = `_subtotal_${prefix.join('\x01')}`;
-          if (!prefixSeen.has(stKey)) {
-            prefixSeen.add(stKey);
-            subtotalMap.set(stKey, pivot.colKeys
-              .map((ck2, ci2) => prefix.every((v, i) => ck2[i] === v) ? ci2 : -1)
-              .filter(i => i >= 0));
-          }
-        }
-      }
-    }
+    const compare = config.tablePercentChange && hasColDims;
+    const rankedRows = rankPivotRows(pivot, config.tableChangeRanking);
+    const subtotals: { field: string; indices: number[]; outerKey?: string }[] = [];
 
-    // Build AG Grid rowData
-    const rowData = pivot.rowKeys.map(rk => {
-      const rowJoined = rk.join('\0');
-      const row: Record<string, unknown> = {};
-      rk.forEach((v, i) => { row[`_dim_${i}`] = fmtDimVal(v, rowDims[i]); });
-      if (hasColDims) {
-        pivot.colKeys.forEach((ck, ci) => {
-          const colJoined = ck.join('\0');
-          const val = pivot.cells.get(`${rowJoined}\x01${colJoined}`);
-          row[`_col_${ci}`] = val ?? null;
-        });
-        for (const [stKey, indices] of subtotalMap) {
-          row[stKey] = indices.reduce((s, ci) => { const v = row[`_col_${ci}`]; return s + (typeof v === 'number' ? v : 0); }, 0);
-        }
-      } else {
-        row['_val'] = pivot.cells.get(`${rowJoined}\x01`) ?? pivot.rowTotals.get(rowJoined) ?? 0;
-      }
-      row['_total'] = pivot.rowTotals.get(rowJoined) ?? 0;
-      return row;
-    });
+    // Build the headers and record which cells feed each subtotal together.
+    // Numeric field IDs also keep dots in group labels out of AG Grid paths.
+    const buildColGroup = (indices: number[], level: number): (ColDef | ColGroupDef)[] => {
+      const groups = group(indices, i => pivot.colKeys[i][level]);
+      const leaf = level === colDims.length - 1;
+      return Array.from(groups, ([label, members]) => {
+        const headerName = fmtDimVal(label, colDims[level]);
+        const outer = compare && level === 0;
+        const field = leaf ? `_col_${members[0]}` : `_subtotal_${subtotals.length}`;
+        const value: ColDef = { headerName, field, sortable: true, type: 'numericColumn', valueFormatter };
+        if (leaf && !outer) return value;
+        if (!leaf) subtotals.push({ field, indices: members, outerKey: outer ? label : undefined });
 
-    // Pinned bottom totals row
-    const totalRow: Record<string, unknown> = { _dim_0: 'Total' };
-    rowDims.slice(1).forEach((_, i) => { totalRow[`_dim_${i + 1}`] = ''; });
-    if (hasColDims) {
-      pivot.colKeys.forEach((ck, ci) => {
-        totalRow[`_col_${ci}`] = pivot.colTotals.get(ck.join('\0')) ?? null;
+        const summary: ColDef[] = [{
+          ...value, headerName: leaf ? 'Total' : 'Subtotal', cellStyle: leaf ? undefined : subtotalCellStyle,
+        }];
+        const comparison = outer && pivot.comparisons.get(label);
+        if (comparison) {
+          summary.push({
+            headerName: '% change', field: comparison.field, type: 'numericColumn', sortable: true,
+            headerTooltip: `Change from ${fmtDimVal(comparison.previous, colDims[0])}`,
+            valueFormatter: p => formatChange(p.value), initialWidth: 100, cellStyle: subtotalCellStyle,
+          });
+        }
+        const details = leaf ? [] : buildColGroup(members, level + 1);
+        return {
+          headerName,
+          children: config.tableTotalPosition === 'start' ? [...summary, ...details] : [...details, ...summary],
+        };
       });
-      for (const [stKey, indices] of subtotalMap) {
-        totalRow[stKey] = indices.reduce((s, ci) => { const v = totalRow[`_col_${ci}`]; return s + (typeof v === 'number' ? v : 0); }, 0);
-      }
-    } else {
-      totalRow['_val'] = pivot.grandTotal;
-    }
-    totalRow['_total'] = pivot.grandTotal;
-
-    // Recursively build nested column defs for multi-level column dimensions
-    // Adds a Subtotal column at the start or end of each group when colDims.length > 1, per tableTotalPosition
-    const buildColGroup = (keys: string[][], level: number, prefix: string[]): (ColDef | ColGroupDef)[] => {
-      const filtered = keys.filter(ck => prefix.every((v, i) => ck[i] === v));
-      if (level === colDims.length - 1) {
-        return filtered.map(ck => ({
-          headerName: fmtDimVal(ck[level], colDims[level]),
-          field: `_col_${pivot.colKeys.indexOf(ck)}`,
-          sortable: true,
-          type: 'numericColumn',
-          valueFormatter,
-        } as ColDef));
-      }
-      const seen = new Set<string>();
-      const groups: ColGroupDef[] = [];
-      for (const ck of filtered) {
-        if (!seen.has(ck[level])) {
-          seen.add(ck[level]);
-          const groupPrefix = [...prefix, ck[level]];
-          const stKey = `_subtotal_${groupPrefix.join('\x01')}`;
-          const subtotalColDef = { headerName: 'Subtotal', field: stKey, sortable: true, type: 'numericColumn', valueFormatter, cellStyle: subtotalCellStyle } as ColDef;
-          const nestedColDefs = buildColGroup(keys, level + 1, groupPrefix);
-          groups.push({
-            headerName: fmtDimVal(ck[level], colDims[level]),
-            children: config.tableTotalPosition === 'start' ? [subtotalColDef, ...nestedColDefs] : [...nestedColDefs, subtotalColDef],
-          } as ColGroupDef);
-        }
-      }
-      return groups;
     };
 
     const totalCellStyle: CellStyle = { background: 'var(--color-surface-2)', fontWeight: 600 };
@@ -497,7 +465,7 @@ const ChartRendererInner: React.FC<{
     }));
 
     const valueColDefs: (ColDef | ColGroupDef)[] = hasColDims
-      ? buildColGroup(pivot.colKeys, 0, [])
+      ? buildColGroup(pivot.colKeys.map((_, i) => i), 0)
       : [{
           headerName: config.aggregate === 'count' ? 'Count' : (config.yColumn ? dimLabel(config.yColumn) : 'Value'),
           field: '_val',
@@ -512,6 +480,30 @@ const ChartRendererInner: React.FC<{
       ...dimColDefs,
       ...(config.tableTotalPosition === 'start' ? [totalColDef, ...valueColDefs] : [...valueColDefs, totalColDef]),
     ];
+
+    // Use the same calculation for individual rows and the all-rows footer.
+    const columnKeys = pivot.colKeys.map(ck => ck.join('\0'));
+    const buildRow = (keys?: string[]) => {
+      const row: Record<string, unknown> = {};
+      const rowKey = keys?.join('\0');
+      const getValue = (col: string) => rowKey === undefined
+        ? pivot.colTotals.get(col) : pivot.cells.get(`${rowKey}\x01${col}`);
+      if (keys) keys.forEach((v, i) => { row[`_dim_${i}`] = fmtDimVal(v, rowDims[i]); });
+      else row._dim_0 = rankedRows ? 'Total (all)' : 'Total';
+      row._total = rowKey === undefined ? pivot.grandTotal : pivot.rowTotals.get(rowKey) ?? 0;
+      if (!hasColDims) row._val = row._total;
+      columnKeys.forEach((key, i) => { row[`_col_${i}`] = getValue(key) ?? null; });
+      for (const { field, indices, outerKey } of subtotals) {
+        row[field] = outerKey !== undefined ? getValue(outerKey) ?? null
+          : indices.reduce((sum, i) => sum + Number(row[`_col_${i}`]), 0);
+      }
+      for (const [current, { previous, field }] of pivot.comparisons) {
+        row[field] = pivotPercentChange(getValue(previous), getValue(current));
+      }
+      return row;
+    };
+    const rowData = (rankedRows ?? pivot.rowKeys).map(buildRow);
+    const totalRow = buildRow();
 
     return report
       ? <ReportPivotTable config={config} colDefs={colDefs} rowData={rowData} totalRow={totalRow} />
@@ -543,18 +535,43 @@ const ChartRendererInner: React.FC<{
     bottom: xLabel ? 28 : 4,
     left: yLabel ? 16 : 0,
   };
-  const xIsYearMonth = config.xColumn?.endsWith(':yearmonth') ?? false;
-  const xTickFormatter = xIsYearMonth
-    ? (v: string) => { const d = parseISO(v); return isNaN(d.getTime()) ? v : MONTH_YEAR_FORMAT.format(d); }
-    : undefined;
+  const xFeature = getFeature(config.xColumn);
+  const monthDay = xFeature === 'monthday';
+  const numericX = monthDay || isIntegerDateFeature(xFeature);
+  // Recharts uses observed X values as ticks by default. Ask D3 for calendar intervals on dense axes.
+  const calendarTicks = monthDay && data.length > 12
+    ? utcTicks(new Date(data[0].x), new Date(data[data.length - 1].x), 12).map(Number) : undefined;
+  const xTickFormatter = monthDay ? formatMonthDay
+    : xFeature === 'yearmonth' ? (v: string | number) => fmtDimVal(String(v), config.xColumn) : undefined;
+  const seriesName = (key: string) => config.groupBy?.endsWith(':monthday') ? formatMonthDay(key) : key;
   const xAxisLabel = xLabel ? { value: xLabel, position: 'insideBottom' as const, offset: -8, fontSize: 11, fill: 'var(--color-text-muted)' } : undefined;
   const yAxisLabel = yLabel ? { value: yLabel, angle: -90, position: 'insideLeft' as const, offset: 8, fontSize: 11, fill: 'var(--color-text-muted)' } : undefined;
+  const xAxis = (
+    <XAxis
+      dataKey="x"
+      name={config.type === 'scatter' ? DATE_FEATURES.find(option => option.value === xFeature)?.label ?? config.xColumn : undefined}
+      type={numericX && data.length > 1 ? 'number' : 'category'}
+      domain={numericX ? ['dataMin', 'dataMax'] : undefined}
+      allowDecimals={!numericX}
+      scale={monthDay && data.length > 1 ? 'utc' : 'auto'}
+      ticks={calendarTicks}
+      interval={numericX ? 'preserveStartEnd' : 'preserveEnd'}
+      minTickGap={monthDay ? 12 : 5}
+      niceTicks="none"
+      padding={numericX && config.type === 'bar' ? 'no-gap' : undefined}
+      tick={{ fontSize: 11, fill: 'var(--color-text)' }}
+      stroke="var(--color-border)"
+      label={xAxisLabel}
+      tickFormatter={xTickFormatter}
+    />
+  );
   const hasValueFormat = !!(config.valueFormat || config.yModifier);
   const yTickFormatter = hasValueFormat ? (v: number) => formatValue(v, config)
     : isRate ? (v: number) => RATE_FORMAT.format(v) : undefined;
   const tooltipFormatter = yTickFormatter ? (v: unknown) => [yTickFormatter(Number(v)), undefined] : undefined;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const tooltipLabelFormatter = xTickFormatter ? (label: any) => xTickFormatter(String(label)) : undefined;
+  const tooltipLabelFormatter = xTickFormatter
+    ? (label: React.ReactNode) => typeof label === 'string' || typeof label === 'number' ? xTickFormatter(label) : label
+    : undefined;
   const tooltipStyle: React.CSSProperties = {
     background: 'var(--color-surface)',
     border: '1px solid var(--color-border)',
@@ -562,15 +579,15 @@ const ChartRendererInner: React.FC<{
     color: 'var(--color-text)',
     fontSize: 12,
   };
-  const hasSingleTransformedPoint = (seriesIndex: number) => {
-    if (transform === 'value') return false;
+  const hasSinglePoint = (seriesIndex: number) => {
+    if (transform === 'value') return numericX && data.length === 1;
     const first = data.findIndex(point => point.values[seriesIndex] !== null);
     return first !== -1 && !data.some((point, index) => index > first && point.values[seriesIndex] !== null);
   };
 
   if (config.type === 'pie') {
     const pieData = data.map((d, i) => ({
-      name: String(d.x ?? ''),
+      name: monthDay ? formatMonthDay(d.x) : String(d.x ?? ''),
       value: d.values[0] ?? 0,
       fill: CHART_COLORS[i % CHART_COLORS.length],
     }));
@@ -592,9 +609,12 @@ const ChartRendererInner: React.FC<{
       <ResponsiveContainer width="100%" height="100%">
         <ScatterChart margin={margin}>
           <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
-          <XAxis dataKey="x" name={config.xColumn} tick={{ fontSize: 11, fill: 'var(--color-text)' }} stroke="var(--color-border)" label={xAxisLabel} tickFormatter={xTickFormatter} />
+          {xAxis}
           <YAxis dataKey="values[0]" name={config.yColumn} tick={{ fontSize: 11, fill: 'var(--color-text)' }} stroke="var(--color-border)" allowDecimals={isRate} label={yAxisLabel} tickFormatter={yTickFormatter} />
-          <Tooltip cursor={{ strokeDasharray: '3 3' }} formatter={tooltipFormatter} labelFormatter={tooltipLabelFormatter} contentStyle={tooltipStyle} />
+          <Tooltip cursor={{ strokeDasharray: '3 3' }} contentStyle={tooltipStyle}
+            formatter={(value, _name, item) => item.dataKey === 'x'
+              ? xTickFormatter?.(typeof value === 'number' ? value : String(value)) ?? String(value)
+              : yTickFormatter?.(Number(value)) ?? String(value)} />
           <Scatter isAnimationActive={false} data={data.filter(point => point.values[0] !== null)} fill={CHART_COLORS[0]} />
         </ScatterChart>
       </ResponsiveContainer>
@@ -606,12 +626,12 @@ const ChartRendererInner: React.FC<{
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={data} margin={margin} barGap={config.groupBy && !config.stacked ? 0 : undefined}>
           <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
-          <XAxis dataKey="x" tick={{ fontSize: 11, fill: 'var(--color-text)' }} stroke="var(--color-border)" label={xAxisLabel} tickFormatter={xTickFormatter} />
+          {xAxis}
           <YAxis tick={{ fontSize: 11, fill: 'var(--color-text)' }} stroke="var(--color-border)" allowDecimals={isRate} label={yAxisLabel} tickFormatter={yTickFormatter} />
           <Tooltip formatter={tooltipFormatter} labelFormatter={tooltipLabelFormatter} contentStyle={tooltipStyle} cursor={false} />
           {seriesKeys.length > 1 && <Legend />}
           {seriesKeys.map((k, i) => (
-            <Bar key={k} isAnimationActive={false} dataKey={`values[${i}]`} name={k} fill={CHART_COLORS[i % CHART_COLORS.length]} radius={config.stacked ? undefined : [3, 3, 0, 0]} stackId={config.stacked ? 'stack' : undefined} />
+            <Bar key={k} isAnimationActive={false} dataKey={`values[${i}]`} name={seriesName(k)} fill={CHART_COLORS[i % CHART_COLORS.length]} radius={config.stacked ? undefined : [3, 3, 0, 0]} stackId={config.stacked ? 'stack' : undefined} />
           ))}
         </BarChart>
       </ResponsiveContainer>
@@ -623,7 +643,7 @@ const ChartRendererInner: React.FC<{
       <ResponsiveContainer width="100%" height="100%">
         <LineChart data={data} margin={margin}>
           <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
-          <XAxis dataKey="x" tick={{ fontSize: 11, fill: 'var(--color-text)' }} stroke="var(--color-border)" label={xAxisLabel} tickFormatter={xTickFormatter} />
+          {xAxis}
           <YAxis tick={{ fontSize: 11, fill: 'var(--color-text)' }} stroke="var(--color-border)" allowDecimals={isRate} label={yAxisLabel} tickFormatter={yTickFormatter} />
           <Tooltip formatter={tooltipFormatter} labelFormatter={tooltipLabelFormatter} contentStyle={tooltipStyle} />
           {seriesKeys.length > 1 && <Legend />}
@@ -633,11 +653,11 @@ const ChartRendererInner: React.FC<{
               isAnimationActive={false}
               type="monotone"
               dataKey={`values[${i}]`}
-              name={k}
+              name={seriesName(k)}
               stroke={CHART_COLORS[i % CHART_COLORS.length]}
               strokeWidth={2}
-              connectNulls={isRate}
-              dot={hasSingleTransformedPoint(i)}
+              connectNulls={isRate || monthDay}
+              dot={hasSinglePoint(i)}
             />
           ))}
         </LineChart>
@@ -651,7 +671,7 @@ const ChartRendererInner: React.FC<{
     <ResponsiveContainer width="100%" height="100%">
       <AreaChart data={data} margin={margin}>
         <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
-        <XAxis dataKey="x" tick={{ fontSize: 11, fill: 'var(--color-text)' }} stroke="var(--color-border)" label={xAxisLabel} tickFormatter={xTickFormatter} />
+        {xAxis}
         <YAxis tick={{ fontSize: 11, fill: 'var(--color-text)' }} stroke="var(--color-border)" allowDecimals={isRate} label={yAxisLabel} tickFormatter={yTickFormatter} />
         <Tooltip formatter={tooltipFormatter} labelFormatter={tooltipLabelFormatter} contentStyle={tooltipStyle} />
         {seriesKeys.length > 1 && <Legend />}
@@ -660,11 +680,12 @@ const ChartRendererInner: React.FC<{
             key={k}
             isAnimationActive={false}
             type="monotone"
-            dataKey={`values[${i}]`} name={k}
+            dataKey={`values[${i}]`} name={seriesName(k)}
             stroke={CHART_COLORS[i % CHART_COLORS.length]}
+            connectNulls={monthDay}
             fill={CHART_COLORS[i % CHART_COLORS.length] + '33'}
             strokeWidth={2}
-            dot={isRate || hasSingleTransformedPoint(i)}
+            dot={isRate || hasSinglePoint(i)}
             stackId={areaStacked ? 'stack' : undefined}
           />
         ))}

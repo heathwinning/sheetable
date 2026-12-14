@@ -28,6 +28,7 @@ export interface UseAppStateReturn {
   // Auth
   user: SessionUser | null;
   isLoading: boolean;
+  booksLoading: boolean;
   rememberedAccount: RememberedAccount | null;
   signIn: (loginHint?: string) => void;
   signOut: () => Promise<void>;
@@ -105,8 +106,8 @@ export interface UseAppStateReturn {
   getReferencedRow: (refTable: string, rowId: string) => Row | undefined;
   getReferenceRows: (refTable: string) => Row[];
   resolveColumnPath: (tableName: string, row: Row, path: string) => string;
-  resolveColumnPathLabel: (tableName: string, path: string) => string;
   resolveCalculatedValue: (tableName: string, row: Row, columnName: string) => number;
+  resolveColumnPathLabel: (tableName: string, path: string) => string;
   resolveColumnPathLeafLabel: (tableName: string, path: string) => string;
   getColumnPaths: (tableName: string | undefined, rootColumns?: ColumnDef[]) => ColumnPath[];
 
@@ -229,6 +230,7 @@ export function useAppState(): UseAppStateReturn {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [rememberedAccount, setRememberedAccount] = useState(readRememberedAccount);
   const [isLoading, setIsLoading] = useState(true);
+  const [booksLoading, setBooksLoading] = useState(true);
   const [books, setBooks] = useState<BookInfo[]>([]);
   const [activeBookId, setActiveBookId] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
@@ -299,11 +301,17 @@ export function useAppState(): UseAppStateReturn {
   // ---- Load books when user changes ----
   useEffect(() => {
     if (!user) { setBooks([]); setActiveBookId(null); return; }
+    let current = true;
+    setBooksLoading(true);
     api.listBooks().then(b => {
+      if (!current) return;
       setBooks(b);
-      if (b.length > 0 && !activeBookId) setActiveBookId(b[0].id);
-    }).catch(console.error);
-  }, [user]); // eslint-disable-line react-hooks/exhaustive-deps
+      setActiveBookId(id => id ?? b[0]?.id ?? null);
+    }).catch(console.error).finally(() => {
+      if (current) setBooksLoading(false);
+    });
+    return () => { current = false; };
+  }, [user]);
 
   // ---- Load tables + charts when active book changes ----
   useEffect(() => {
@@ -1392,6 +1400,7 @@ export function useAppState(): UseAppStateReturn {
   return {
     user,
     isLoading,
+    booksLoading,
     rememberedAccount,
     signIn,
     signOut,

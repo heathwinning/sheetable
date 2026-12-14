@@ -1,0 +1,145 @@
+import { after, test } from 'node:test';
+import assert from 'node:assert/strict';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createServer } from 'vite';
+
+const server = await createServer({
+  configFile: false,
+  server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+  optimizeDeps: { noDiscovery: true },
+  appType: 'custom',
+});
+after(() => server.close());
+const { ReportChart } = await server.ssrLoadModule('/src/ChartSheetPage.tsx');
+
+const columns = [
+  { path: 'item', label: 'Item', type: 'text' },
+  { path: 'year', label: 'Year', type: 'text' },
+  { path: 'region', label: 'Region', type: 'text' },
+  { path: 'amount', label: 'Amount', type: 'decimal' },
+];
+const resolveColumnPath = (_table, row, path) => row[path] == null ? '' : String(row[path]);
+const stateFor = rows => ({
+  getRows: () => rows,
+  getColumnPaths: () => columns,
+  resolveColumnPath,
+  revision: 1,
+});
+const chart = (overrides = {}) => ({
+  id: 'pivot', title: 'Pivot', type: 'table', table: 'sales',
+  xColumn: 'item', yColumn: 'amount', aggregate: 'sum',
+  tableRows: ['item'], tableColumns: ['year'], ...overrides,
+});
+const render = (rows, overrides = {}) => renderToStaticMarkup(
+  React.createElement(ReportChart, { config: chart(overrides), state: stateFor(rows) }),
+);
+const bodyRows = html => {
+  const body = html.match(/<tbody>([\s\S]*?)<\/tbody>/)?.[1] ?? '';
+  return [...body.matchAll(/<tr(?:\s[^>]*)?>([\s\S]*?)<\/tr>/g)].map(([, row]) =>
+    [...row.matchAll(/<(?:th|td)(?:\s[^>]*)?>([\s\S]*?)<\/(?:th|td)>/g)].map(([, cell]) => cell),
+  );
+};
+
+const formatPercent = value => new Intl.NumberFormat(undefined, {
+  style: 'percent', signDisplay: 'exceptZero', minimumFractionDigits: 1, maximumFractionDigits: 1,
+}).format(value);
+
+test('percentage change compares chronological columns independent of displayed order and totals aggregate rows', () => {
+  // Deliberately unordered input, and descending display order: the percentage must
+  // still compare 2023 to 2024, while the rendered cells follow the configured order.
+  const html = render([
+    { item: 'Alpha', year: '2024', amount: '30' },
+    { item: 'Beta', year: '2023', amount: '5' },
+    { item: 'Alpha', year: '2022', amount: '10' },
+    { item: 'Beta', year: '2024', amount: '10' },
+    { item: 'Alpha', year: '2023', amount: '20' },
+    { item: 'Beta', year: '2022', amount: '10' },
+  ], { tablePercentChange: true, colOrder: 'label-desc' });
+  assert.match(html, /% change/);
+  assert.match(html, /Total/);
+  assert.equal((html.match(/% change/g) ?? []).length, 2);
+  const rows = bodyRows(html);
+  assert.deepEqual(rows, [
+    ['Alpha', '30', formatPercent(0.5), '20', formatPercent(1), '10', '60'],
+    ['Beta', '10', formatPercent(1), '5', formatPercent(-0.5), '10', '25'],
+    ['Total', '40', formatPercent(0.6), '25', formatPercent(0.25), '20', '85'],
+  ]);
+});
+
+test('single column dimension uses Total as its group total and missing or zero previous values show a dash', () => {
+  const html = render([
+    { item: 'Alpha', year: '2024', amount: '8' },
+    { item: 'Beta', year: '2023', amount: '0' },
+    { item: 'Beta', year: '2024', amount: '1' },
+    { item: 'Gamma', year: '2023', amount: '4' },
+    { item: 'Gamma', year: '2024', amount: '6' },
+  ], { tablePercentChange: true });
+  assert.match(html, /Total/);
+  assert.match(html, /% change/);
+  const rows = bodyRows(html);
+  assert.equal(rows[0][3], '—');
+  assert.equal(rows[1][3], '—');
+  assert.ok(rows[2].includes(formatPercent(0.5)));
+  assert.ok(rows.at(-1).includes(formatPercent(2.75)));
+});
+
+test('nested column dimensions retain Subtotal labels alongside percent change columns', () => {
+  const html = render([
+    { item: 'A', year: '2023', region: 'East', amount: '10' },
+    { item: 'A', year: '2024', region: 'East', amount: '12' },
+    { item: 'A', year: '2023', region: 'West', amount: '20' },
+    { item: 'A', year: '2024', region: 'West', amount: '30' },
+  ], { tableColumns: ['year', 'region'], tablePercentChange: true });
+  assert.match(html, /Subtotal/);
+  assert.match(html, /% change/);
+  const expected = ['10', '20', '30', '12', '30', '42', formatPercent(0.4), '72'];
+  assert.deepEqual(bodyRows(html), [['A', ...expected], ['Total', ...expected]]);
+});
+
+test('change ranking uses the last comparison, omits unavailable rows, and leaves footer totals unranked', () => {
+  const rows = [
+    { item: 'Small rise', year: '2022', amount: '1' },
+    { item: 'Large rise', year: '2022', amount: '10' },
+    { item: 'Small rise', year: '2023', amount: '10' }, { item: 'Small rise', year: '2024', amount: '11' },
+    { item: 'Large rise', year: '2023', amount: '10' }, { item: 'Large rise', year: '2024', amount: '30' },
+    { item: 'Fall', year: '2023', amount: '20' }, { item: 'Fall', year: '2024', amount: '10' },
+    { item: 'No baseline', year: '2024', amount: '99' },
+  ];
+  const html = render(rows, { tablePercentChange: true, tableChangeRanking: { order: 'highest', limit: 1 } });
+  const values = bodyRows(html);
+  assert.equal(values.length, 2); // one ranked item plus the complete footer
+  assert.equal(values[0][0], 'Large rise');
+  assert.equal(values.at(-1)[0], 'Total (all)');
+  assert.deepEqual(values.at(-1).slice(-3), ['150', formatPercent(2.75), '201']);
+});
+
+test('ranking supports lowest and magnitude order; percentage display defaults off and valueFormat stays independent', () => {
+  const rows = [
+    { item: 'Up', year: '2023', amount: '10' }, { item: 'Up', year: '2024', amount: '12' },
+    { item: 'Down', year: '2023', amount: '10' }, { item: 'Down', year: '2024', amount: '5' },
+  ];
+  const plain = render(rows);
+  assert.doesNotMatch(plain, /% change/);
+  assert.doesNotMatch(plain, /%/);
+  const lowest = bodyRows(render(rows, { tablePercentChange: true, tableChangeRanking: { order: 'lowest', limit: 1 } }));
+  assert.equal(lowest[0][0], 'Down');
+  const magnitude = bodyRows(render(rows, { tablePercentChange: true, tableChangeRanking: { order: 'magnitude', limit: 1 } }));
+  assert.equal(magnitude[0][0], 'Down');
+  const formatted = render(rows, { tablePercentChange: true, valueFormat: '{value:,.2f} kg' });
+  assert.match(formatted, /12\.00 kg/);
+  assert.match(formatted, /% change/);
+  assert.equal(bodyRows(formatted)[0][3], formatPercent(0.2));
+});
+
+test('date groups work with nested details and subtotals at the start', () => {
+  const html = render([
+    { item: 'A', date: '2025-01-01', region: 'North', amount: '0' },
+    { item: 'A', date: '2024-03-01', region: 'West', amount: '30' },
+    { item: 'A', date: '2024-01-01', region: 'West', amount: '10' },
+    { item: 'B', date: '2024-03-01', region: 'West', amount: '5' },
+  ], { tableColumns: ['date:year', 'region'], tablePercentChange: true, tableTotalPosition: 'start' });
+  const rows = bodyRows(html);
+  assert.deepEqual(rows[0], ['A', '40', '40', '40', '0', formatPercent(-1), '0']);
+  assert.deepEqual(rows[1], ['B', '5', '5', '5', '', '—', '']);
+});

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import Select from './Select';
 import { chartRangeBounds } from './chartFilters';
+import { formatMonthDay, getFeature } from './columnExpressions';
 import type { ChartFilter, ChartFilterValue, ChartRange, ChartRangeKind } from './chartFilters';
 import { dialogSelectStyles } from './selectStyles';
 
@@ -14,6 +15,8 @@ export function ChartFilterControl({ filter, value, options, onChange }: {
 }) {
   const [rangeOpen, setRangeOpen] = useState(false);
   if (filter.type !== 'range') {
+    const monthDay = getFeature(filter.expression) === 'monthday';
+    const toOption = (value: string) => ({ value, label: monthDay ? formatMonthDay(value) : value });
     const selected = value && 'values' in value ? value.values.map(toOption) : [];
     const isMulti = filter.type === 'multi';
     return (
@@ -55,8 +58,6 @@ export function ChartFilterControl({ filter, value, options, onChange }: {
     </>
   );
 }
-
-function toOption(value: string) { return { value, label: value }; }
 
 function ChartRangeDialog({ label, kind, initial, onApply, onClose }: {
   label: string;

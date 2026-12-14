@@ -82,7 +82,7 @@ export function ChartRateConfig({
         {rateXAxisKind
           ? isRolling ? 'Average totals over a window and express the result per unit.'
             : 'Measure change between consecutive observations using the actual X interval.'
-          : 'Choose a numeric X column or a date column set to Raw value, Year, or Year-Month. Week of year and Day of year also work when grouped by Year of the same date column.'}
+          : 'Choose a numeric X column or a date column set to Raw value, Year, or Year-Month. Week of year, Day of year, and Month and day also work when grouped by Year of the same date column.'}
       </p>
       {rateXAxisKind && legacyWindow && isRolling && !weighting && (
         <p className="app-dialog-message">Equal weighting uses the smoothed-rate calculation saved with this chart.</p>

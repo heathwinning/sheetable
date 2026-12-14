@@ -313,3 +313,68 @@
   .report-pivot :is(th, td) { padding-inline: 4px; }
   .report-paper .report-page-break { break-before: page; }
 }
+
+.report-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--report-grid-columns), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--report-grid-rows), auto);
+}
+
+.report-grid-cell { min-width: 0; }
+.report-grid[data-editing="true"] .report-grid-cell {
+  border-radius: 4px;
+  outline: 1px dashed var(--color-border);
+  outline-offset: -1px;
+  position: relative;
+}
+
+.report-grid[data-editing="true"] .report-grid-cell::before {
+  content: attr(data-cell);
+  position: absolute;
+  inset: 4px 6px auto auto;
+  z-index: 1;
+  pointer-events: none;
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
+.report-grid-slot > * + * { margin-block-start: var(--report-gap); }
+
+.report-grid-settings { display: grid; gap: 12px; }
+.report-grid-dimensions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.report-grid-dimensions label { display: grid; gap: 3px; }
+.report-grid-gap { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; }
+.report-grid-gap input { grid-column: 1 / -1; width: 100%; }
+.report-grid-map { display: grid; grid-auto-rows: minmax(32px, auto); gap: 3px; }
+.report-grid-controls { display: flex; gap: 6px; flex-wrap: wrap; }
+.report-grid-settings :is(select, button) {
+  padding: 4px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 12px;
+}
+.report-grid-map button { position: relative; padding-inline: 0; overflow: hidden; }
+.report-grid-map button[data-occupied="true"]::after {
+  content: '';
+  position: absolute;
+  inset: 3px 3px auto auto;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.report-grid-map button[aria-pressed="true"] {
+  background: var(--color-cell-selected);
+  border-color: var(--color-primary);
+}
+.report-grid-controls button:disabled { opacity: .55; }
+.report-grid-settings p { color: var(--color-text-muted); font-size: 12px; }
+.report-grid-settings p[role="alert"] { color: var(--color-danger); }
+
+@media screen and (max-width: 540px) {
+  .report-grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+  .report-grid-cell { grid-area: auto !important; }
+  .report-grid[data-editing="false"] .report-grid-cell:has(.report-grid-slot:empty) { display: none; }
+}

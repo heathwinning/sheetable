@@ -1,7 +1,10 @@
 import { createContext, useContext, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { createUsePuck, FieldLabel, Puck, Render } from '@puckeditor/core';
-import type { Config, ConfigParams, Field } from '@puckeditor/core';
+import type { ComponentConfig, Config, ConfigParams, Field } from '@puckeditor/core';
+import { REPORT_GRID_CHILD_TYPES, reportGridCells } from '../shared/reportGrid';
+import type { ReportGridCell, ReportGridLayout } from '../shared/reportGrid';
+import { ReportGrid, ReportGridSettings } from './ReportGrid';
 import type { ReportBlocks, ReportData, ReportRoot } from '../shared/reportTypes';
 import * as api from './api';
 import type { UseAppStateReturn } from './useAppState';
@@ -235,9 +238,37 @@ const focus: Field = {
   ],
 };
 
+function GridLayoutField({ layout, onChange }: { layout: ReportGridLayout; onChange: (value: ReportGridLayout) => void }) {
+  const selected = useReportPuck(({ selectedItem }) => selectedItem);
+  const props = selected?.type === 'Grid' ? selected.props : undefined;
+  const occupied = new Set(reportGridCells.filter(key => props?.[key]?.length));
+  return <ReportGridSettings key={props?.id} layout={layout} occupied={occupied} onChange={onChange} />;
+}
+
+const emptyReportGridSlots = Object.fromEntries(reportGridCells.map(key => [key, []])) as Record<ReportGridCell, []>;
+const gridSlots = Object.fromEntries(reportGridCells.map(key => [
+  key, { type: 'slot', allow: [...REPORT_GRID_CHILD_TYPES] },
+])) as Record<ReportGridCell, { type: 'slot'; allow: string[] }>;
+
+const grid: ComponentConfig<ReportBlocks['Grid']> = {
+  label: 'Grid',
+  defaultProps: { ...emptyReportGridSlots, layout: { rows: 2, columns: 2, gap: 16, merges: [] } },
+  fields: {
+    ...gridSlots,
+    layout: { type: 'custom', render: ({ value, onChange }) => <GridLayoutField layout={value} onChange={onChange} /> },
+  },
+  renderFields: ({ fields }) => <>{fields.layout}</>,
+  render: ({ layout, puck, ...slots }) => (
+    <ReportGrid layout={layout} editing={puck.isEditing} renderCell={key => {
+      const Cell = slots[key];
+      return <Cell className="report-grid-slot" minEmptyHeight={72} />;
+    }} />
+  ),
+};
+
 const config: ReportConfig = {
   categories: {
-    editorial: { title: 'Page design', components: ['Cover', 'Text', 'Image', 'Callout', 'PageBreak'] },
+    editorial: { title: 'Page design', components: ['Cover', 'Text', 'Image', 'Callout', 'Grid', 'PageBreak'] },
     workbook: { title: 'Workbook data', components: ['Table', 'Chart'] },
   },
   root: {
@@ -260,6 +291,7 @@ const config: ReportConfig = {
       <ReportPaper theme={theme} accent={accent} typography={typography} spacing={spacing} footer={footer}>{children}</ReportPaper>,
   },
   components: {
+    Grid: grid,
     Cover: {
       label: 'Cover',
       defaultProps: { title: 'Report title', subtitle: '', label: '', logo: '', image: '', alt: '', layout: 'editorial', focus: 'center' },
