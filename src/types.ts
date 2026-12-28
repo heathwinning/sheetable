@@ -110,6 +110,8 @@ export interface ChartFilterConfig {
   type?: ChartFilterType;
 }
 
+export type ReportScale = 'off' | 'range' | 'zero';
+
 export interface ChartConfig {
   id: string;
   title: string;
@@ -160,6 +162,14 @@ export interface ChartConfig {
   /** @deprecated use filters[] */
   filterValue?: string;
   filters?: ChartFilterConfig[];
+  /** Report blocks store these settings alongside their own chart definition. */
+  reportFilters?: import('./chartFilters').ChartFilterValues;
+  reportPalette?: 'theme' | 'editorial' | 'studio' | 'journal' | 'classic';
+  reportValueScale?: ReportScale;
+  reportPercentScale?: ReportScale;
+  reportScaleTotals?: boolean;
+  /** @deprecated Older reports enabled a zero-centred % scale including totals. */
+  reportChangeScale?: boolean;
 }
 
 export interface ChartLayoutItem {

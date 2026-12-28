@@ -2,8 +2,13 @@ import { useCallback, useId, useRef, useState } from 'react';
 import type { FC } from 'react';
 import Select from './Select';
 import FormatField from './FormatField';
-import { formatChartRateSpan, getChartRollingWindow, getChartYTransform, getRateXAxisKind, hasChartAxes } from './chartData';
-import { getChartRangeKind, getSavedChartFilters } from './chartFilters';
+import { dimSortKey, formatChartRateSpan, getChartRollingWindow, getChartYTransform, getRateXAxisKind, hasChartAxes } from './chartData';
+import { chartRangeBounds, getChartFilters, getChartFilterValues, getChartRangeKind, getSavedChartFilters } from './chartFilters';
+import type { ChartFilterValues } from './chartFilters';
+import { ChartFilterControl } from './ChartFilterControl';
+import { ReportChartAppearance } from './ReportChartAppearance';
+import { useSheetRows } from './useSheetRows';
+import type { UseAppStateReturn } from './useAppState';
 import { ChartRateConfig, type ChartRateMode } from './ChartRateConfig';
 import { ColumnExpressionSelect } from './ColumnExpressionSelect';
 import { getColumnFormatPresets, previewColumnDisplayFormat } from './columnDisplayFormat';
@@ -123,14 +128,50 @@ const FILTER_TYPE_OPTIONS: { value: ChartFilterType; label: string }[] = [
   { value: 'range', label: 'Range' },
 ];
 
+function ReportFilterValuesEditor({ state, config, columns, onChange }: {
+  state: UseAppStateReturn;
+  config: ChartConfig;
+  columns: { path: string; label: string; type?: string }[];
+  onChange: (values: ChartFilterValues) => void;
+}) {
+  const rows = useSheetRows(state, state.tableIds.includes(config.table) ? [config.table] : []);
+  const filters = getChartFilters(config, columns);
+  if (rows.error) return <p role="alert">{rows.error} <button type="button" className="btn-secondary btn-sm" onClick={rows.retry}>Retry</button></p>;
+  if (!state.bookReady || rows.loading) return <p role="status">Loading filter values…</p>;
+  if (!state.tableIds.includes(config.table)) return <p role="status">Table data is unavailable.</p>;
+  return (
+    <div className="chart-config-field">
+      <div className="app-dialog-label">Fixed filter values</div>
+      <p className="chart-config-hint">Choose the values to include in this report chart. Leave a filter empty to include all values.</p>
+      {filters.map(filter => {
+        const options = filter.type === 'range' ? [] : getChartFilterValues(
+          state.getRows(config.table), filter, state.resolveColumnPath, config.table,
+        ).sort((a, b) => dimSortKey(a, filter.expression).localeCompare(dimSortKey(b, filter.expression)));
+        return (
+          <div className="chart-config-field" key={filter.key}>
+            <div className="app-dialog-label">{filter.label}</div>
+            <ChartFilterControl
+              filter={filter}
+              value={config.reportFilters?.[filter.key]}
+              options={options}
+              onChange={value => onChange({ ...config.reportFilters, [filter.key]: value })}
+            />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export const ChartConfigModal: FC<{
   config: ChartConfig;
   isNew: boolean;
   tableIds: string[];
   getColumnPaths: (tableId: string) => { path: string; label: string; type?: string }[];
+  reportState?: UseAppStateReturn;
   onSave: (config: ChartConfig) => void;
   onClose: () => void;
-}> = ({ config, isNew, tableIds, getColumnPaths, onSave, onClose }) => {
+}> = ({ config, isNew, tableIds, getColumnPaths, reportState, onSave, onClose }) => {
   const id = useId();
   const [draft, setDraft] = useState<ChartConfig>(() => ({
     ...config,
@@ -171,15 +212,26 @@ export const ChartConfigModal: FC<{
   const showComparison = isTableType && !!draft.tableColumns?.[0];
   const ranking = showComparison && draft.tablePercentChange ? draft.tableChangeRanking : undefined;
   const validLimit = !ranking || (Number.isSafeInteger(ranking.limit) && ranking.limit > 0);
-  const canSave = validLimit && (isTableType
+  const reportFilters = reportState ? getChartFilters(draft, allPaths) : [];
+  const validReportRanges = reportFilters.every(filter => {
+    const value = draft.reportFilters?.[filter.key];
+    return filter.type !== 'range' || !value || 'values' in value || !!chartRangeBounds(value, filter.kind);
+  });
+  const canSave = validLimit && validReportRanges && (isTableType
     ? !!draft.tableRows?.length && draft.tableRows.every(Boolean) && (draft.tableColumns ?? []).every(Boolean)
     : !!draft.xColumn) && (!needsYCol || !!draft.yColumn) && !invalidRate && (!isRolling || !!rollingWindow);
 
   const set = <K extends keyof ChartConfig>(key: K, val: ChartConfig[K]) =>
     setDraft(d => ({ ...d, [key]: val }));
 
+  const pruneReportFilters = (next: ChartConfig): ChartConfig => {
+    if (!reportState || !next.reportFilters) return next;
+    const keys = new Set(getChartFilters(next, getColumnPaths(next.table)).map(filter => filter.key));
+    return { ...next, reportFilters: Object.fromEntries(Object.entries(next.reportFilters).filter(([key]) => keys.has(key))) };
+  };
+
   const changeFilter = (index: number, changes: Partial<ChartFilterConfig>) => {
-    setDraft(d => ({ ...d, filters: d.filters?.map((filter, i) => {
+    setDraft(d => pruneReportFilters({ ...d, filters: d.filters?.map((filter, i) => {
       if (i !== index) return filter;
       const next = { ...filter, ...changes };
       if (next.type === 'range' && !getChartRangeKind(next.column, allPaths)) next.type = 'multi';
@@ -244,7 +296,7 @@ export const ChartConfigModal: FC<{
                 isSearchable={false}
                 value={draft.table ? { value: draft.table, label: draft.table } : null}
                 options={tableIds.map(table => ({ value: table, label: table }))}
-                onChange={opt => setDraft(d => ({ ...d, table: opt?.value ?? '', xColumn: '', yColumn: '', groupBy: undefined, tableRows: [], tableColumns: [], tableRowDimSort: [], tableColDimSort: [], filters: [], filterColumn: undefined }))}
+                onChange={opt => setDraft(d => ({ ...d, table: opt?.value ?? '', xColumn: '', yColumn: '', groupBy: undefined, tableRows: [], tableColumns: [], tableRowDimSort: [], tableColDimSort: [], filters: [], filterColumn: undefined, reportFilters: undefined }))}
               />
             </div>
           </div>
@@ -485,6 +537,7 @@ export const ChartConfigModal: FC<{
               )}
             </section>
           )}
+          {reportState && <ReportChartAppearance config={draft} onChange={setDraft} />}
           <section className="chart-config-section" aria-labelledby={id + '-filters'}>
             <div className="chart-config-filters-header">
               <h3 id={id + '-filters'}>Filters <span className="chart-config-optional">(optional)</span></h3>
@@ -526,10 +579,18 @@ export const ChartConfigModal: FC<{
                   type="button"
                   className="app-dialog-close"
                   aria-label={'Remove filter ' + (i + 1)}
-                  onClick={() => setDraft(d => ({ ...d, filters: (d.filters ?? []).filter((_, j) => j !== i) }))}
+                  onClick={() => setDraft(d => pruneReportFilters({ ...d, filters: (d.filters ?? []).filter((_, j) => j !== i) }))}
                 >×</button>
               </div>
             ))}
+            {reportState && reportFilters.length > 0 && (
+              <ReportFilterValuesEditor
+                state={reportState}
+                config={draft}
+                columns={allPaths}
+                onChange={reportFilters => setDraft(d => ({ ...d, reportFilters }))}
+              />
+            )}
           </section>
         </div>
         <footer className="chart-config-footer">

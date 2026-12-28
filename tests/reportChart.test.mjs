@@ -1,0 +1,64 @@
+import { after, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'vite';
+
+const server = await createServer({
+  configFile: false, server: { middlewareMode: true, hmr: false, watch: null },
+  optimizeDeps: { noDiscovery: true }, appType: 'custom',
+});
+after(() => server.close());
+const { encodeReportChart, decodeReportChart } = await server.ssrLoadModule('/shared/reportChart.ts');
+const { isReportDefinition } = await server.ssrLoadModule('/shared/reportTypes.ts');
+const chart = {
+  id: 'chart', title: 'Sales', type: 'table', table: 'Orders', xColumn: 'Date:year',
+  yColumn: 'Amount', aggregate: 'sum', tableRows: ['Region'], tableColumns: ['Date:year'],
+  tablePercentChange: true, tableChangeRanking: { order: 'magnitude', limit: 5 },
+  filters: [{ column: 'Region', type: 'multi' }], reportPalette: 'editorial',
+  reportChangeScale: true, reportFilters: { region: { values: ['East'] }, date: { from: '2024-01-01', through: '' } },
+};
+const definition = content => ({ version: 1, data: { root: { props: {} }, content } });
+const block = chart => ({ type: 'Chart', props: { id: 'chart-block', title: '', chart } });
+
+test('embedded charts round trip with report settings and retain all chart properties', () => {
+  assert.deepEqual(decodeReportChart(encodeReportChart(chart)), chart);
+  assert.equal(isReportDefinition(definition([block(encodeReportChart(chart))])), true);
+});
+
+test('legacy links and empty selections remain valid', () => {
+  for (const link of ['', JSON.stringify(['Dashboard', 'chart'])]) {
+    assert.equal(decodeReportChart(link), undefined);
+    assert.equal(isReportDefinition(definition([block(link)])), true);
+  }
+});
+
+test('malformed embedded charts cannot reach chart rendering', () => {
+  for (const value of ['{', '{}', '{"type":"line"}',
+    JSON.stringify({ ...chart, filters: [null] }),
+    JSON.stringify({ ...chart, tableRows: 'Region' }),
+    JSON.stringify({ ...chart, reportPalette: 'unknown' }),
+    JSON.stringify({ ...chart, reportFilters: { region: { values: [1] } } }),
+    JSON.stringify({ ...chart, reportFilters: { region: { values: 'East', from: '', through: '' } } }),
+    JSON.stringify({ ...chart, rollingWindow: { size: '3' } }),
+  ]) {
+    assert.equal(decodeReportChart(value), undefined);
+    assert.equal(isReportDefinition(definition([block(value)])), false);
+  }
+});
+
+test('large embedded charts use the report limit and work inside grids', () => {
+  const large = encodeReportChart({ ...chart, tableRows: ['x'.repeat(30_000)] });
+  const grid = { type: 'Grid', props: {
+    id: 'grid', layout: { rows: 1, columns: 1, gap: 0, merges: [] }, cell_0_0: [block(large)],
+  } };
+  assert.equal(isReportDefinition(definition([grid])), true);
+  assert.equal(isReportDefinition(definition([block(encodeReportChart({ ...chart, title: 'x'.repeat(250_000) }))])), false);
+});
+
+test('table and pivot colour settings survive validation and reject unsupported modes', () => {
+  const pivot = { ...chart, reportValueScale: 'range', reportPercentScale: 'zero', reportScaleTotals: false };
+  const table = { type: 'Table', props: { id: 'details', table: 'Orders', valueScale: 'range', scaleColumn: 'Amount' } };
+  assert.deepEqual(decodeReportChart(encodeReportChart(pivot)), pivot);
+  assert.ok(isReportDefinition(definition([table, block(encodeReportChart(pivot))])));
+  assert.equal(isReportDefinition(definition([{ ...table, props: { ...table.props, valueScale: 'missing' } }])), false);
+  assert.equal(decodeReportChart(encodeReportChart({ ...pivot, reportPercentScale: 'missing' })), undefined);
+});

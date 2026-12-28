@@ -1,4 +1,11 @@
-import { createContext, useContext, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { decodeReportChart, encodeReportChart } from '../shared/reportChart';
+import { ChartConfigModal } from './ChartConfigModal';
+import { ChartTheme } from './reportChartTheme';
+import { newChart } from './newChart';
+import Select from './Select';
+import { dialogSelectStyles } from './selectStyles';
+import { createContext, useContext, useMemo, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { createUsePuck, FieldLabel, Puck, Render } from '@puckeditor/core';
 import type { ComponentConfig, Config, ConfigParams, Field } from '@puckeditor/core';
@@ -13,7 +20,9 @@ import { Thumb } from './Thumb';
 import { ReportChart } from './ChartSheetPage';
 import { reportThemes } from './reportTemplates';
 import { INTERNAL_ROW_ID } from './types';
-import type { ChartConfig } from './types';
+import type { ChartConfig, ColumnDef } from './types';
+import { ScaleSelect } from './ReportChartAppearance';
+import { getTableScale } from './reportChartColors';
 import '@puckeditor/core/puck.css';
 import './ReportDocument.css';
 
@@ -106,23 +115,79 @@ function ImageField({ value, onChange, label }: { value: string; onChange: (valu
   );
 }
 
-const getChartKey = (sheet: string, id: string) => JSON.stringify([sheet, id]);
+function workbookCharts(state: UseAppStateReturn) {
+  return state.chartSheetIds.flatMap(sheet => (state.getChartSheet(sheet)?.charts ?? [])
+    .map(chart => ({
+      value: JSON.stringify([sheet, chart.id]),
+      label: `${sheet} · ${chart.title || (chart.type === 'table' ? 'Pivot table' : chart.type)}`,
+      chart,
+    })));
+}
+
+function linkedChart(charts: ReturnType<typeof workbookCharts>, key: string) {
+  const exact = charts.find(option => option.value === key);
+  if (exact) return exact;
+  // A renamed sheet can still be resolved if its chart ID is unique.
+  const matches = charts.filter(({ chart }) => key.endsWith(`,${JSON.stringify(chart.id)}]`));
+  return matches.length === 1 ? matches[0] : undefined;
+}
 
 function ChartField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const { state } = useReport();
-  const charts = state.chartSheetIds.flatMap(sheet => (state.getChartSheet(sheet)?.charts ?? [])
-    .map(chart => ({
-      key: getChartKey(sheet, chart.id),
-      name: `${sheet} · ${chart.title || (chart.type === 'table' ? 'Pivot table' : chart.type)}`,
-    })));
+  const [editing, setEditing] = useState<{ config: ChartConfig; isNew: boolean }>();
+  const theme = useReportPuck(({ appState }) => appState.data.root.props?.theme);
+  const accent = useReportPuck(({ appState }) => appState.data.root.props?.accent);
+  const charts = workbookCharts(state);
+  const local = decodeReportChart(value);
+  const linked = !local && value ? linkedChart(charts, value) : undefined;
+  const current = local ?? linked?.chart;
+
+  function copy(chart: ChartConfig) {
+    const config = { ...chart, id: crypto.randomUUID() };
+    if ((chart.type as string) === 'area-stacked') {
+      config.type = 'area';
+      config.stacked = true;
+    }
+    setEditing({ config, isNew: true });
+  }
+
   return (
-    <FieldLabel label="Workbook chart">
-      <select aria-label="Workbook chart" value={value} onChange={event => onChange(event.target.value)}>
-        <option value="">{charts.length ? 'Choose a chart' : 'No charts in this workbook'}</option>
-        {value && !charts.some(chart => chart.key === value) && <option value={value}>Missing chart</option>}
-        {charts.map(chart => <option key={chart.key} value={chart.key}>{chart.name}</option>)}
-      </select>
-    </FieldLabel>
+    <div className="report-chart-settings">
+      {current && (
+        <>
+          <strong>{linked?.label ?? (current.title || current.table)}</strong>
+          {linked && <small>Linked to the workbook. Saving edits creates a separate report chart.</small>}
+          <button type="button" className="btn-primary btn-sm"
+            onClick={() => local ? setEditing({ config: local, isNew: false }) : copy(current)}>
+            {local ? 'Configure chart' : 'Edit a copy'}
+          </button>
+        </>
+      )}
+      {value && !current && <small>Chart unavailable. Create a chart or copy one below.</small>}
+      {state.tableIds.length ? (
+        <button type="button" className="btn-secondary btn-sm" onClick={() => {
+          const config = newChart(state);
+          setEditing({ config: { ...config, title: '', aggregate: config.yColumn ? 'sum' : 'count' }, isNew: true });
+        }}>{current ? 'Replace with new chart' : 'Create chart'}</button>
+      ) : <small>Add a workbook table to create a chart.</small>}
+      {charts.length > 0 && (
+        <FieldLabel label="Copy a workbook chart">
+          <Select styles={dialogSelectStyles} aria-label="Copy a workbook chart" placeholder="Choose a chart…"
+            options={charts} value={null} onChange={option => { if (option) copy(option.chart); }} />
+        </FieldLabel>
+      )}
+      {editing && createPortal(
+        <ChartTheme.Provider value={{ theme, accent }}>
+          <ChartConfigModal {...editing} reportState={state} tableIds={state.tableIds} getColumnPaths={state.getColumnPaths}
+            onClose={() => setEditing(undefined)}
+            onSave={config => {
+              onChange(encodeReportChart(config));
+              setEditing(undefined);
+            }} />
+        </ChartTheme.Provider>,
+        document.body,
+      )}
+    </div>
   );
 }
 
@@ -139,7 +204,27 @@ function TableField({ value, onChange }: { value: string; onChange: (value: stri
   );
 }
 
-function ReportTable({ table, title }: { table: string; title: string }) {
+function numericColumn(column: ColumnDef) {
+  return column.showInGrid !== false && ['integer', 'decimal', 'calculated'].includes(column.type);
+}
+
+function ScaleColumnField({ value, onChange }: { value?: string; onChange: (value: string) => void }) {
+  const { state } = useReport();
+  const selected = useReportPuck(({ selectedItem }) => selectedItem);
+  if (selected?.type !== 'Table' || !selected.props.valueScale || selected.props.valueScale === 'off') return null;
+  const columns = state.getSchema(selected.props.table)?.columns.filter(numericColumn) ?? [];
+  const options = [{ value: '', label: 'All numeric columns' },
+    ...columns.map(column => ({ value: column.name, label: column.displayName ?? column.name }))];
+  return (
+    <FieldLabel label="Apply colours to">
+      <Select styles={dialogSelectStyles} aria-label="Apply colours to" options={options}
+        value={options.find(option => option.value === (value ?? '')) ?? { value: '', label: 'Missing column' }}
+        onChange={option => onChange(option?.value ?? '')} />
+    </FieldLabel>
+  );
+}
+
+function ReportTable({ table, title, valueScale = 'off', scaleColumn }: ReportBlocks['Table']) {
   const { state } = useReport();
   const result = useSheetRows(state, table ? [table] : []);
   const schema = state.getSchema(table);
@@ -149,6 +234,14 @@ function ReportTable({ table, title }: { table: string; title: string }) {
   const columns = schema.columns.filter(column => column.showInGrid !== false && column.type !== 'image'
     && !(column.type === 'list' && column.listOf === 'image'));
   const rows = state.getRows(table);
+  const fields = columns.filter(column => numericColumn(column) && (!scaleColumn || column.name === scaleColumn));
+  const numbers = valueScale === 'off' ? [] : rows.map(row => Object.fromEntries(fields.map(column => {
+    const raw = row[column.name];
+    const number = column.type === 'calculated' ? state.resolveCalculatedValue(table, row, column.name)
+      : raw?.trim() ? Number(raw) : undefined;
+    return [column.name, number];
+  })));
+  const styleFor = getTableScale(numbers, fields.map(column => column.name), valueScale);
   return (
     <section className="report-table-section">
       {title && <h2>{title}</h2>}
@@ -159,7 +252,9 @@ function ReportTable({ table, title }: { table: string; title: string }) {
             {rows.map((row, index) => (
               <tr key={row[INTERNAL_ROW_ID] || index}>
                 {columns.map(column => (
-                  <td key={column.name}>{state.resolveColumnPath(table, row, column.name)}</td>
+                  <td key={column.name} style={styleFor(numbers[index]?.[column.name])}>
+                    {state.resolveColumnPath(table, row, column.name)}
+                  </td>
                 ))}
               </tr>
             ))}
@@ -172,26 +267,20 @@ function ReportTable({ table, title }: { table: string; title: string }) {
 
 function ChartBlock({ chart: key, title }: { chart: string; title: string }) {
   const { state } = useReport();
-  const charts = state.chartSheetIds.flatMap(sheet => (state.getChartSheet(sheet)?.charts ?? [])
-    .map(chart => ({ sheet, chart })));
-  const exact = charts.find(({ sheet, chart }) => getChartKey(sheet, chart.id) === key);
-  let chart: ChartConfig | undefined = exact?.chart;
-  if (!chart && key) {
-    // Chart IDs survive sheet renames. Fall back only when the ID is unambiguous.
-    const matches = charts.filter(({ chart }) => key.endsWith(`,${JSON.stringify(chart.id)}]`));
-    if (matches.length === 1) chart = matches[0].chart;
-  }
+  const { theme, accent } = useContext(ChartTheme);
+  const local = useMemo(() => decodeReportChart(key), [key]);
+  const chart = local ?? (key ? linkedChart(workbookCharts(state), key)?.chart : undefined);
   const hasTable = chart && state.tableIds.includes(chart.table);
   const result = useSheetRows(state, chart && hasTable ? [chart.table] : []);
   if (result.error) return <p data-report-data="error" role="alert">{result.error} <button type="button" onClick={result.retry}>Retry</button></p>;
   if (result.loading) return <p data-report-data="loading" role="status">Loading chart…</p>;
-  if (!chart || !hasTable) return <p className="report-placeholder">{key ? 'Chart data is unavailable.' : 'Choose a workbook chart.'}</p>;
+  if (!chart || !hasTable) return <p className="report-placeholder">{key ? 'Chart data is unavailable.' : 'Create a chart or copy one from the workbook.'}</p>;
   const isPivot = chart.type === 'table';
   return (
     <section className={isPivot ? 'report-table-section' : 'report-chart-block'}>
       {(title || chart.title) && <h2>{title || chart.title}</h2>}
       <div className={isPivot ? 'report-pivot' : 'report-chart'}>
-        <ReportChart config={chart} state={state} />
+        <ReportChart config={chart} state={state} theme={theme} accent={accent} />
       </div>
     </section>
   );
@@ -203,7 +292,9 @@ function ReportPaper({ children, theme, accent, typography, spacing, footer }: {
   const style = /^#[0-9a-f]{6}$/i.test(accent) ? { '--report-accent': accent } as CSSProperties : undefined;
   return (
     <article className="report-paper" data-theme={theme} data-typography={typography} data-spacing={spacing} style={style}>
-      <div className="report-content">{children}</div>
+      <ChartTheme.Provider value={{ theme, accent }}>
+        <div className="report-content">{children}</div>
+      </ChartTheme.Provider>
       {footer && <footer className="report-footer">{footer}</footer>}
     </article>
   );
@@ -366,19 +457,24 @@ const config: ReportConfig = {
     },
     Table: {
       label: 'Workbook table',
-      defaultProps: { title: '', table: '' },
+      defaultProps: { title: '', table: '', valueScale: 'off', scaleColumn: '' },
       fields: {
         title: { type: 'text', label: 'Heading' },
         table: { type: 'custom', label: 'Workbook table', render: ({ value, onChange }) => <TableField value={value} onChange={onChange} /> },
+        valueScale: { type: 'custom', render: ({ value, onChange }) =>
+          <ScaleSelect label="Colour scale" value={value ?? 'off'} onChange={onChange} /> },
+        scaleColumn: { type: 'custom', render: ({ value, onChange }) =>
+          <ScaleColumnField value={value} onChange={onChange} /> },
       },
-      render: ({ table, title }) => <ReportTable table={table} title={title} />,
+      render: ({ table, title, valueScale, scaleColumn }) =>
+        <ReportTable table={table} title={title} valueScale={valueScale} scaleColumn={scaleColumn} />,
     },
     Chart: {
-      label: 'Workbook chart',
+      label: 'Report chart',
       defaultProps: { title: '', chart: '' },
       fields: {
         title: { type: 'text', label: 'Override heading' },
-        chart: { type: 'custom', label: 'Workbook chart', render: ({ value, onChange }) => <ChartField value={value} onChange={onChange} /> },
+        chart: { type: 'custom', label: 'Report chart', render: ({ value, onChange }) => <ChartField value={value} onChange={onChange} /> },
       },
       render: ({ chart, title }) => <ChartBlock chart={chart} title={title} />,
     },

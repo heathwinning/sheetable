@@ -237,6 +237,9 @@
 .report-footer { border-top: 1px solid var(--color-border); margin-block-start: var(--report-gap); padding-block-start: 10px; }
 
 .report-table-section table {
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+  color: var(--report-ink);
   margin-block-start: 10px;
   width: 100%;
   table-layout: fixed;
@@ -378,3 +381,12 @@
   .report-grid-cell { grid-area: auto !important; }
   .report-grid[data-editing="false"] .report-grid-cell:has(.report-grid-slot:empty) { display: none; }
 }
+
+.report-chart-settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.report-chart-settings small { color: var(--color-text-muted); line-height: 1.45; }
+.report-chart-settings > label { margin-top: 6px; }

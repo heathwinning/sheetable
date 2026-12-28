@@ -22,14 +22,16 @@ import type { UseAppStateReturn } from './useAppState';
 import type { ChartConfig, ChartLayoutItem, Row } from './types';
 import { applyChartValueFormat } from './chartFormat';
 import { buildPivotTable, buildPlotData, pivotPercentChange, rankPivotRows, dimSortKey, getChartRollingWindow, getChartYTransform, type ChartDatum } from './chartData';
+import { newChart } from './newChart';
 import { ChartConfigModal } from './ChartConfigModal';
 import { ChartFilterControl } from './ChartFilterControl';
 import { applyChartFilters, getChartFilters, getChartFilterValues, getInitialChartFilterValues } from './chartFilters';
 import type { ChartFilter, ChartFilterValues } from './chartFilters';
+import { CLASSIC_CHART_COLORS, getReportChartColors, getTableScale } from './reportChartColors';
 import { DATE_FEATURES, formatMonthDay, getFeature, isIntegerDateFeature, stripFeature } from './columnExpressions';
 
 const RGL = WidthProvider(GridLayout);
-const CHART_COLORS = ['#6366f1', '#22d3ee', '#f59e0b', '#10b981', '#ef4444', '#8b5cf6', '#f97316', '#06b6d4'];
+const CHART_COLORS = CLASSIC_CHART_COLORS;
 
 const MONTH_YEAR_FORMAT = new Intl.DateTimeFormat(undefined, { month: 'short', year: 'numeric' });
 const RATE_FORMAT = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 6 });
@@ -283,6 +285,16 @@ function ReportPivotTable({ config, colDefs, rowData, totalRow }: {
   }
 
   colDefs.forEach(column => addHeader(column, 0));
+  const isTotalField = (field: string) => field === '_total' || field.startsWith('_subtotal_');
+  const includeTotals = config.reportScaleTotals ?? !!config.reportChangeScale;
+  const rows = [...rowData, totalRow];
+  const scaleRows = includeTotals ? rows : rowData;
+  const fields = columns.filter(({ field, numeric }) => numeric && (includeTotals || !isTotalField(field)))
+    .map(column => column.field);
+  const valueScale = getTableScale(scaleRows, fields.filter(field => !field.startsWith('_change_')),
+    config.reportValueScale ?? 'off');
+  const percentScale = getTableScale(scaleRows, fields.filter(field => field.startsWith('_change_')),
+    config.reportPercentScale ?? (config.reportChangeScale ? 'zero' : 'off'));
 
   return (
     <table>
@@ -297,13 +309,17 @@ function ReportPivotTable({ config, colDefs, rowData, totalRow }: {
         ))}
       </thead>
       <tbody>
-        {[...rowData, totalRow].map((row, index) => (
+        {rows.map((row, index) => (
           <tr key={index} className={row === totalRow ? 'report-pivot-total' : undefined}>
             {columns.map(({ field, numeric }) => {
               const value = row[field];
               if (!numeric && field === '_dim_0') return <th key={field} scope="row">{String(value ?? '')}</th>;
-              return <td key={field} className={numeric ? 'report-pivot-value' : undefined}>
-                {field.startsWith('_change_') ? formatChange(value)
+              const isPercent = field.startsWith('_change_');
+              const cellStyle = numeric && (includeTotals || (row !== totalRow && !isTotalField(field)))
+                ? (isPercent ? percentScale(value) : valueScale(value)) : undefined;
+              return <td key={field} className={numeric ? 'report-pivot-value' : undefined}
+                style={cellStyle}>
+                {isPercent ? formatChange(value)
                   : typeof value === 'number' ? formatValue(value, config) : String(value ?? '')}
               </td>;
             })}
@@ -327,7 +343,10 @@ const ChartRendererInner: React.FC<{
   onSortChange?: (sort: { key: string; dir: 'asc' | 'desc' } | undefined) => void;
   revision?: number;
   report?: boolean;
-}> = ({ config, data, seriesKeys, rateUnit, rows, resolveColumnPath, getColumnPaths, report }) => {
+  theme?: string;
+  accent?: string;
+}> = ({ config, data, seriesKeys, rateUnit, rows, resolveColumnPath, getColumnPaths, report, theme, accent }) => {
+  const colors = report ? getReportChartColors(config.reportPalette, theme, accent) : CHART_COLORS;
   if (config.type === 'table') {
     const rowDims = config.tableRows?.length ? config.tableRows : (config.xColumn ? [config.xColumn] : []);
     const colDims = config.tableColumns?.length ? config.tableColumns : (config.groupBy ? [config.groupBy] : []);
@@ -589,7 +608,7 @@ const ChartRendererInner: React.FC<{
     const pieData = data.map((d, i) => ({
       name: monthDay ? formatMonthDay(d.x) : String(d.x ?? ''),
       value: d.values[0] ?? 0,
-      fill: CHART_COLORS[i % CHART_COLORS.length],
+      fill: colors[i % colors.length],
     }));
     return (
       <ResponsiveContainer width="100%" height="100%">
@@ -615,7 +634,7 @@ const ChartRendererInner: React.FC<{
             formatter={(value, _name, item) => item.dataKey === 'x'
               ? xTickFormatter?.(typeof value === 'number' ? value : String(value)) ?? String(value)
               : yTickFormatter?.(Number(value)) ?? String(value)} />
-          <Scatter isAnimationActive={false} data={data.filter(point => point.values[0] !== null)} fill={CHART_COLORS[0]} />
+          <Scatter isAnimationActive={false} data={data.filter(point => point.values[0] !== null)} fill={colors[0]} />
         </ScatterChart>
       </ResponsiveContainer>
     );
@@ -631,7 +650,7 @@ const ChartRendererInner: React.FC<{
           <Tooltip formatter={tooltipFormatter} labelFormatter={tooltipLabelFormatter} contentStyle={tooltipStyle} cursor={false} />
           {seriesKeys.length > 1 && <Legend />}
           {seriesKeys.map((k, i) => (
-            <Bar key={k} isAnimationActive={false} dataKey={`values[${i}]`} name={seriesName(k)} fill={CHART_COLORS[i % CHART_COLORS.length]} radius={config.stacked ? undefined : [3, 3, 0, 0]} stackId={config.stacked ? 'stack' : undefined} />
+            <Bar key={k} isAnimationActive={false} dataKey={`values[${i}]`} name={seriesName(k)} fill={colors[i % colors.length]} radius={config.stacked ? undefined : [3, 3, 0, 0]} stackId={config.stacked ? 'stack' : undefined} />
           ))}
         </BarChart>
       </ResponsiveContainer>
@@ -654,7 +673,7 @@ const ChartRendererInner: React.FC<{
               type="monotone"
               dataKey={`values[${i}]`}
               name={seriesName(k)}
-              stroke={CHART_COLORS[i % CHART_COLORS.length]}
+              stroke={colors[i % colors.length]}
               strokeWidth={2}
               connectNulls={isRate || monthDay}
               dot={hasSinglePoint(i)}
@@ -681,9 +700,9 @@ const ChartRendererInner: React.FC<{
             isAnimationActive={false}
             type="monotone"
             dataKey={`values[${i}]`} name={seriesName(k)}
-            stroke={CHART_COLORS[i % CHART_COLORS.length]}
+            stroke={colors[i % colors.length]}
             connectNulls={monthDay}
-            fill={CHART_COLORS[i % CHART_COLORS.length] + '33'}
+            fill={colors[i % colors.length] + '33'}
             strokeWidth={2}
             dot={isRate || hasSinglePoint(i)}
             stackId={areaStacked ? 'stack' : undefined}
@@ -720,20 +739,27 @@ const ChartRenderer = React.memo(ChartRendererInner, (prev, next) =>
   && prev.rows === next.rows
   && prev.revision === next.revision
   && prev.report === next.report
+  && prev.theme === next.theme
+  && prev.accent === next.accent
   && prev.getColumnPaths === next.getColumnPaths
   && prev.resolveColumnPath === next.resolveColumnPath);
 
 // ── Main page ─────────────────────────────────────────────────────────────────
 
-export function ReportChart({ config, state }: { config: ChartConfig; state: UseAppStateReturn }) {
-  const rows = state.getRows(config.table);
-  const { data, seriesKeys, rateUnit } = useMemo(
-    () => buildPlotData(config, rows, state.resolveColumnPath, { getColumnPaths: state.getColumnPaths }),
-    [rows, config, state.resolveColumnPath, state.getColumnPaths, state.revision],
-  );
+export function ReportChart({ config, state, theme, accent }: {
+  config: ChartConfig; state: UseAppStateReturn; theme?: string; accent?: string;
+}) {
+  const { getRows, getColumnPaths, resolveColumnPath, revision } = state;
+  const sourceRows = getRows(config.table);
+  // Referenced tables can change without replacing the source rows.
+  const plot = useMemo(() => {
+    const filters = getChartFilters(config, getColumnPaths(config.table));
+    const rows = applyChartFilters(sourceRows, filters, config.reportFilters ?? {}, resolveColumnPath, config.table);
+    return { rows, revision, ...buildPlotData(config, rows, resolveColumnPath, { getColumnPaths }) };
+  }, [sourceRows, config, getColumnPaths, resolveColumnPath, revision]);
 
-  return <ChartRenderer config={config} data={data} seriesKeys={seriesKeys} rateUnit={rateUnit} revision={state.revision}
-    rows={rows} resolveColumnPath={state.resolveColumnPath} getColumnPaths={state.getColumnPaths} report />;
+  return <ChartRenderer config={config} {...plot} resolveColumnPath={resolveColumnPath}
+    getColumnPaths={getColumnPaths} report theme={theme} accent={accent} />;
 }
 
 export const ChartSheetPage: React.FC<{ state: UseAppStateReturn }> = ({ state }) => {
@@ -801,20 +827,7 @@ export const ChartSheetPage: React.FC<{ state: UseAppStateReturn }> = ({ state }
   }, [canEdit, charts, editLayout, layout, scheduleSave]);
 
   const handleAddChart = () => {
-    const firstTable = state.tableIds[0] ?? '';
-    const schema = state.getSchema(firstTable);
-    const cols = schema?.columns ?? [];
-    setEditingChart({
-      id: crypto.randomUUID(),
-      title: 'New Chart',
-      type: 'bar',
-      table: firstTable,
-      xColumn: cols[0]?.name ?? '',
-      yColumn: cols.find(c => c.type === 'integer' || c.type === 'decimal')?.name ?? '',
-      aggregate: 'sum',
-      tableRows: [],
-      tableColumns: [],
-    });
+    setEditingChart(newChart(state));
     setIsNewChart(true);
   };
 

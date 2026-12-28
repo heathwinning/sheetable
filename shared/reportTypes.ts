@@ -1,5 +1,7 @@
 import type { Data } from '@puckeditor/core';
 import type { ReportGridProps } from './reportGrid';
+import type { ReportScale } from '../src/types';
+import { decodeReportChart, isReportScale } from './reportChart';
 import { isReportGridLayout, REPORT_GRID_CHILD_TYPES, REPORT_GRID_LIMIT, reportGridCell, reportGridCells } from './reportGrid';
 
 export type SheetType = 'table' | 'chart' | 'view' | 'report';
@@ -12,7 +14,7 @@ export type ReportBlocks = {
   Text: { heading: string; body: string; layout: string };
   Image: { image: string; alt: string; caption: string; size: string; focus: string };
   Callout: { body: string };
-  Table: { title: string; table: string };
+  Table: { title: string; table: string; valueScale?: ReportScale; scaleColumn?: string };
   Chart: { title: string; chart: string };
   Grid: ReportGridProps;
   PageBreak: Record<never, never>;
@@ -42,6 +44,12 @@ function isBlock(block: unknown, ids: Set<string>, count: { value: number }, nes
   const id = block.props.id;
   if (typeof id !== 'string' || !id || id.length > 120 || ids.has(id)) return false;
   ids.add(id);
+  if (block.type === 'Table' && block.props.valueScale !== undefined && !isReportScale(block.props.valueScale)) return false;
+  if (block.type === 'Chart') {
+    const { chart, ...otherProps } = block.props;
+    if (!isReportProps(otherProps) || typeof chart !== 'string') return false;
+    return chart.startsWith('{') ? chart.length <= 250_000 && !!decodeReportChart(chart) : chart.length <= 20_000;
+  }
   if (block.type !== 'Grid') return isReportProps(block.props);
   const props = block.props;
   if (!isReportGridLayout(props.layout)) return false;
