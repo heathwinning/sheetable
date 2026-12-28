@@ -7,7 +7,8 @@ const string = (value: unknown): value is string => typeof value === 'string';
 const number = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 const boolean = (value: unknown): value is boolean => typeof value === 'boolean';
 const oneOf = (...choices: string[]) => (value: unknown) => string(value) && choices.includes(value);
-export const isReportScale = oneOf('off', 'range', 'zero');
+export const isReportScale = oneOf('off', 'range', 'zero', 'range-reversed', 'zero-reversed');
+export const isReportDirection = oneOf('normal', 'reverse');
 const arrayOf = (check: (value: unknown) => boolean) => (value: unknown) => Array.isArray(value) && value.every(check);
 const optional = (record: Record<string, unknown>, checks: Record<string, (value: unknown) => boolean>) =>
   Object.entries(checks).every(([key, check]) => record[key] === undefined || check(record[key]));
@@ -52,7 +53,7 @@ export function decodeReportChart(value: string): ChartConfig | undefined {
     filterOperator: oneOf('eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'contains', 'is_empty', 'is_not_empty'),
     filterValue: string,
     filters: arrayOf(v => isRecord(v) && string(v.column) && optional(v, { type: oneOf('multi', 'single', 'range') })),
-    reportPalette: isReportPalette,
+    reportPalette: isReportPalette, reportDirection: isReportDirection,
     reportValueScale: isReportScale, reportPercentScale: isReportScale, reportScaleTotals: boolean,
     reportFilters: filterValues,
   });

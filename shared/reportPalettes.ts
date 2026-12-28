@@ -1,27 +1,31 @@
-// Keys mirror d3-scale-chromatic exports. The worker only needs this catalogue.
+// The worker validates palette keys without loading the colour libraries.
 export const reportPalettes = {
+  'Cool': {
+    DarkMint: 'Dark mint', Teal: 'Teal', BluGrn: 'Blue green', Emrld: 'Emerald',
+    Mint: 'Mint', BluYl: 'Blue yellow', TealGrn: 'Teal green', ag_GrnYl: 'Green–yellow aggregation',
+  },
+  'Warm': {
+    RedOr: 'Red orange', OrYel: 'Orange yellow', Peach: 'Peach', PinkYl: 'Pink yellow',
+    Sunset: 'Sunset', SunsetDark: 'Dark sunset', ag_Sunset: 'Sunset aggregation',
+  },
+  'Purple and pink': {
+    Burg: 'Burgundy', BurgYl: 'Burgundy yellow', Magenta: 'Magenta', Purp: 'Purple', PurpOr: 'Purple orange',
+  },
+  'Earthy': {
+    BrwnYl: 'Brown yellow',
+  },
   'Categories': {
-    Tableau10: 'Tableau 10', Category10: 'D3 Category10', Observable10: 'Observable 10',
-    Accent: 'Accent', Dark2: 'Dark2', Paired: 'Paired', Pastel1: 'Pastel1', Pastel2: 'Pastel2',
-    Set1: 'Set1', Set2: 'Set2', Set3: 'Set3',
-  },
-  'Single hue': {
-    Blues: 'Blues', Greens: 'Greens', Greys: 'Greys', Oranges: 'Oranges', Purples: 'Purples', Reds: 'Reds',
-  },
-  'Multi-hue': {
-    BuGn: 'Blue–Green', BuPu: 'Blue–Purple', GnBu: 'Green–Blue', OrRd: 'Orange–Red',
-    PuBu: 'Purple–Blue', PuBuGn: 'Purple–Blue–Green', PuRd: 'Purple–Red', RdPu: 'Red–Purple',
-    YlGn: 'Yellow–Green', YlGnBu: 'Yellow–Green–Blue', YlOrBr: 'Yellow–Orange–Brown', YlOrRd: 'Yellow–Orange–Red',
+    Prism: 'Prism', Antique: 'Antique', Bold: 'Bold', Pastel: 'Pastel', Safe: 'Safe', Vivid: 'Vivid',
   },
   'Diverging': {
-    BrBG: 'Brown–Blue–Green', PRGn: 'Purple–Green', PiYG: 'Pink–Yellow–Green', PuOr: 'Purple–Orange',
-    RdBu: 'Red–Blue', RdGy: 'Red–Grey', RdYlBu: 'Red–Yellow–Blue', RdYlGn: 'Red–Yellow–Green', Spectral: 'Spectral',
+    ArmyRose: 'Army rose', Earth: 'Earth', Fall: 'Fall', Geyser: 'Geyser',
+    TealRose: 'Teal rose', Temps: 'Temps', Tropic: 'Tropic',
   },
 } as const;
 
 type Groups = typeof reportPalettes;
 export type ReportPalette = { [K in keyof Groups]: keyof Groups[K] }[keyof Groups];
-export const defaultReportPalette: ReportPalette = 'Tableau10';
+export const defaultReportPalette: ReportPalette = 'Prism';
 
 const names = new Set(Object.values(reportPalettes).flatMap(group => Object.keys(group)));
 export function isReportPalette(value: unknown): value is ReportPalette {

@@ -20,7 +20,7 @@ export function makeReportDefinition(name: string, template: ReportTemplate, tab
   return {
     version: 1,
     data: {
-      root: { props: { theme: studio ? 'studio' : 'editorial', accent: '', chartPalette: defaultReportPalette, typography: 'theme', spacing: 'airy', footer: '' } },
+      root: { props: { theme: studio ? 'studio' : 'editorial', accent: '', chartPalette: defaultReportPalette, chartDirection: 'normal', typography: 'theme', spacing: 'airy', footer: '' } },
       content: template === 'blank' ? [] : [
         {
           type: 'Cover',

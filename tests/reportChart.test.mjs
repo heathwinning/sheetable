@@ -13,7 +13,7 @@ const chart = {
   id: 'chart', title: 'Sales', type: 'table', table: 'Orders', xColumn: 'Date:year',
   yColumn: 'Amount', aggregate: 'sum', tableRows: ['Region'], tableColumns: ['Date:year'],
   tablePercentChange: true, tableChangeRanking: { order: 'magnitude', limit: 5 },
-  filters: [{ column: 'Region', type: 'multi' }], reportPalette: 'Tableau10',
+  filters: [{ column: 'Region', type: 'multi' }], reportPalette: 'Prism',
   reportPercentScale: 'zero', reportFilters: { region: { values: ['East'] }, date: { from: '2024-01-01', through: '' } },
 };
 const definition = content => ({ version: 1, data: { root: { props: {} }, content } });
@@ -67,7 +67,7 @@ test('only published palette identifiers are accepted for reports and chart over
   const { reportPalettes } = await server.ssrLoadModule('/shared/reportPalettes.ts');
   const { makeReportDefinition } = await server.ssrLoadModule('/src/reportTemplates.ts');
   const report = makeReportDefinition('Annual report', 'blank');
-  assert.equal(report.data.root.props.chartPalette, 'Tableau10');
+  assert.equal(report.data.root.props.chartPalette, 'Prism');
   for (const group of Object.values(reportPalettes)) {
     for (const chartPalette of Object.keys(group)) {
       report.data.root.props.chartPalette = chartPalette;
@@ -80,4 +80,16 @@ test('only published palette identifiers are accepted for reports and chart over
     assert.equal(isReportDefinition(report), false);
     assert.equal(decodeReportChart(encodeReportChart({ ...chart, reportPalette: invalid })), undefined);
   }
+});
+
+test('palette directions persist at both levels and accept only known values', () => {
+  const config = { ...chart, reportPalette: 'DarkMint', reportDirection: 'normal',
+    reportValueScale: 'range-reversed', reportPercentScale: 'zero-reversed' };
+  const report = definition([block(encodeReportChart(config))]);
+  report.data.root.props.chartDirection = 'reverse';
+  assert.ok(isReportDefinition(report));
+  assert.deepEqual(decodeReportChart(encodeReportChart(config)), config);
+  report.data.root.props.chartDirection = 'invalid';
+  assert.equal(isReportDefinition(report), false);
+  assert.equal(decodeReportChart(encodeReportChart({ ...config, reportDirection: 'invalid' })), undefined);
 });

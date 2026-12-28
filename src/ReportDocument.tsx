@@ -2,7 +2,7 @@ import { createPortal } from 'react-dom';
 import { decodeReportChart, encodeReportChart } from '../shared/reportChart';
 import { ChartConfigModal } from './ChartConfigModal';
 import { defaultReportPalette } from '../shared/reportPalettes';
-import { ChartPalette } from './reportChartTheme';
+import { ChartDirection, ChartPalette } from './reportChartTheme';
 import { newChart } from './newChart';
 import { createContext, useContext, useMemo, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
@@ -134,6 +134,7 @@ function ChartField({ value, onChange }: { value: string; onChange: (value: stri
   const { state } = useReport();
   const [editing, setEditing] = useState<{ config: ChartConfig; isNew: boolean }>();
   const chartPalette = useReportPuck(({ appState }) => appState.data.root.props?.chartPalette);
+  const chartDirection = useReportPuck(({ appState }) => appState.data.root.props?.chartDirection);
   const charts = workbookCharts(state);
   const local = decodeReportChart(value);
   const linked = !local && value ? linkedChart(charts, value) : undefined;
@@ -180,12 +181,14 @@ function ChartField({ value, onChange }: { value: string; onChange: (value: stri
       )}
       {editing && createPortal(
         <ChartPalette.Provider value={chartPalette ?? defaultReportPalette}>
-          <ChartConfigModal {...editing} reportState={state} tableIds={state.tableIds} getColumnPaths={state.getColumnPaths}
-            onClose={() => setEditing(undefined)}
-            onSave={config => {
-              onChange(encodeReportChart(config));
-              setEditing(undefined);
-            }} />
+          <ChartDirection.Provider value={chartDirection ?? 'normal'}>
+            <ChartConfigModal {...editing} reportState={state} tableIds={state.tableIds} getColumnPaths={state.getColumnPaths}
+              onClose={() => setEditing(undefined)}
+              onSave={config => {
+                onChange(encodeReportChart(config));
+                setEditing(undefined);
+              }} />
+          </ChartDirection.Provider>
         </ChartPalette.Provider>,
         document.body,
       )}
@@ -286,14 +289,16 @@ function ChartBlock({ chart: key, title }: { chart: string; title: string }) {
   );
 }
 
-function ReportPaper({ children, theme, accent, chartPalette = defaultReportPalette, typography, spacing, footer }: {
-  children: ReactNode; theme: string; accent: string; chartPalette?: ReportRoot['chartPalette']; typography: string; spacing: string; footer: string;
+function ReportPaper({ children, theme, accent, chartPalette = defaultReportPalette, chartDirection = 'normal', typography, spacing, footer }: {
+  children: ReactNode; theme: string; accent: string; chartPalette?: ReportRoot['chartPalette']; chartDirection?: ReportRoot['chartDirection']; typography: string; spacing: string; footer: string;
 }) {
   const style = /^#[0-9a-f]{6}$/i.test(accent) ? { '--report-accent': accent } as CSSProperties : undefined;
   return (
     <article className="report-paper" data-theme={theme} data-typography={typography} data-spacing={spacing} style={style}>
       <ChartPalette.Provider value={chartPalette}>
-        <div className="report-content">{children}</div>
+        <ChartDirection.Provider value={chartDirection}>
+          <div className="report-content">{children}</div>
+        </ChartDirection.Provider>
       </ChartPalette.Provider>
       {footer && <footer className="report-footer">{footer}</footer>}
     </article>
@@ -363,7 +368,7 @@ const config: ReportConfig = {
     workbook: { title: 'Workbook data', components: ['Table', 'Chart'] },
   },
   root: {
-    defaultProps: { theme: 'editorial', accent: '', chartPalette: defaultReportPalette, typography: 'theme', spacing: 'airy', footer: '' },
+    defaultProps: { theme: 'editorial', accent: '', chartPalette: defaultReportPalette, chartDirection: 'normal', typography: 'theme', spacing: 'airy', footer: '' },
     fields: {
       theme: { type: 'select', options: reportThemes, label: 'Theme' },
       accent: {
@@ -371,6 +376,7 @@ const config: ReportConfig = {
         render: ({ value, onChange }) => <AccentField value={value} onChange={onChange} />,
       },
       chartPalette: { type: 'select', label: 'Chart colours', options: reportPaletteOptions },
+      chartDirection: { type: 'select', label: 'Chart colour order', options: [{ label: 'Standard', value: 'normal' }, { label: 'Reversed', value: 'reverse' }] },
       typography: {
         type: 'select', label: 'Heading font', options: [
           { label: 'Theme default', value: 'theme' }, { label: 'Serif', value: 'serif' }, { label: 'Sans serif', value: 'sans' },
@@ -379,8 +385,8 @@ const config: ReportConfig = {
       spacing: { type: 'select', label: 'Spacing', options: [{ label: 'Airy', value: 'airy' }, { label: 'Compact', value: 'compact' }] },
       footer: { type: 'text', label: 'Footer' },
     },
-    render: ({ children, theme, accent, chartPalette, typography, spacing, footer }) =>
-      <ReportPaper theme={theme} accent={accent} chartPalette={chartPalette} typography={typography} spacing={spacing} footer={footer}>{children}</ReportPaper>,
+    render: ({ children, theme, accent, chartPalette, chartDirection, typography, spacing, footer }) =>
+      <ReportPaper theme={theme} accent={accent} chartPalette={chartPalette} chartDirection={chartDirection} typography={typography} spacing={spacing} footer={footer}>{children}</ReportPaper>,
   },
   components: {
     Grid: grid,

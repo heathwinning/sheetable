@@ -27,7 +27,7 @@ import { ChartConfigModal } from './ChartConfigModal';
 import { ChartFilterControl } from './ChartFilterControl';
 import { applyChartFilters, getChartFilters, getChartFilterValues, getInitialChartFilterValues } from './chartFilters';
 import type { ChartFilter, ChartFilterValues } from './chartFilters';
-import { ChartPalette } from './reportChartTheme';
+import { ChartDirection, ChartPalette } from './reportChartTheme';
 import { getReportChartColors, getTableScale } from './reportChartColors';
 import { DATE_FEATURES, formatMonthDay, getFeature, isIntegerDateFeature, stripFeature } from './columnExpressions';
 
@@ -347,7 +347,11 @@ const ChartRendererInner: React.FC<{
   report?: boolean;
 }> = ({ config, data, seriesKeys, reportColors, rateUnit, rows, resolveColumnPath, getColumnPaths, report }) => {
   const chartPalette = React.useContext(ChartPalette);
-  const colors = report ? getReportChartColors(config.reportPalette ?? chartPalette, reportColors?.count ?? 1) : CHART_COLORS;
+  const chartDirection = React.useContext(ChartDirection);
+  const colors = report
+    ? getReportChartColors(config.reportPalette ?? chartPalette, reportColors?.count ?? 1,
+      (config.reportDirection ?? chartDirection) === 'reverse')
+    : CHART_COLORS;
   const colorAt = (index: number) => colors[(report ? reportColors?.indices[index] ?? index : index) % colors.length];
   const stackedReport = report && seriesKeys.length > 1;
   const legend = <Legend formatter={report ? value => <span style={{ color: 'var(--report-ink)' }}>{value}</span> : undefined} />;

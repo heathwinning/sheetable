@@ -1,15 +1,15 @@
 import { isReportPalette, type ReportPalette } from './reportPalettes';
 import type { Data } from '@puckeditor/core';
 import type { ReportGridProps } from './reportGrid';
-import type { ReportScale } from '../src/types';
-import { decodeReportChart, isReportScale } from './reportChart';
+import type { ReportDirection, ReportScale } from '../src/types';
+import { decodeReportChart, isReportDirection, isReportScale } from './reportChart';
 import { isReportGridLayout, REPORT_GRID_CHILD_TYPES, REPORT_GRID_LIMIT, reportGridCell, reportGridCells } from './reportGrid';
 
 export type SheetType = 'table' | 'chart' | 'view' | 'report';
 export type SheetOrderEntry = { type: SheetType; name: string; hidden?: boolean };
 
 export type ReportSummary = { id: string; name: string };
-export type ReportRoot = { theme: string; accent: string; chartPalette?: ReportPalette; typography: string; spacing: string; footer: string };
+export type ReportRoot = { theme: string; accent: string; chartPalette?: ReportPalette; chartDirection?: ReportDirection; typography: string; spacing: string; footer: string };
 export type ReportBlocks = {
   Cover: { title: string; subtitle: string; label: string; logo: string; image: string; alt: string; layout: string; focus: string };
   Text: { heading: string; body: string; layout: string };
@@ -76,6 +76,7 @@ export function isReportDefinition(value: unknown): value is ReportDefinition {
   const { root, content } = value.data;
   if (!isRecord(root) || !isReportProps(root.props) || !Array.isArray(content) || content.length > 150) return false;
   if (isRecord(root.props) && root.props.chartPalette !== undefined && !isReportPalette(root.props.chartPalette)) return false;
+  if (isRecord(root.props) && root.props.chartDirection !== undefined && !isReportDirection(root.props.chartDirection)) return false;
   if (value.data.zones !== undefined && (!isRecord(value.data.zones) || Object.keys(value.data.zones).length > 0)) return false;
   const ids = new Set<string>();
   const count = { value: 0 };

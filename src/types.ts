@@ -110,7 +110,8 @@ export interface ChartFilterConfig {
   type?: ChartFilterType;
 }
 
-export type ReportScale = 'off' | 'range' | 'zero';
+export type ReportScale = 'off' | 'range' | 'zero' | 'range-reversed' | 'zero-reversed';
+export type ReportDirection = 'normal' | 'reverse';
 
 export interface ChartConfig {
   id: string;
@@ -165,6 +166,7 @@ export interface ChartConfig {
   /** Report blocks store these settings alongside their own chart definition. */
   reportFilters?: import('./chartFilters').ChartFilterValues;
   reportPalette?: import('../shared/reportPalettes').ReportPalette;
+  reportDirection?: ReportDirection;
   reportValueScale?: ReportScale;
   reportPercentScale?: ReportScale;
   reportScaleTotals?: boolean;
