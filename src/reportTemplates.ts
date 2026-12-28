@@ -1,3 +1,4 @@
+import { defaultReportPalette } from '../shared/reportPalettes';
 import type { ReportDefinition } from '../shared/reportTypes';
 
 export const reportThemes = [
@@ -19,7 +20,7 @@ export function makeReportDefinition(name: string, template: ReportTemplate, tab
   return {
     version: 1,
     data: {
-      root: { props: { theme: studio ? 'studio' : 'editorial', accent: '', typography: 'theme', spacing: 'airy', footer: '' } },
+      root: { props: { theme: studio ? 'studio' : 'editorial', accent: '', chartPalette: defaultReportPalette, typography: 'theme', spacing: 'airy', footer: '' } },
       content: template === 'blank' ? [] : [
         {
           type: 'Cover',

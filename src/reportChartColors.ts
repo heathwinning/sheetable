@@ -1,22 +1,30 @@
-import { reportThemes } from './reportTemplates';
-import type { ChartConfig, ReportScale } from './types';
+import * as chromatic from 'd3-scale-chromatic';
+import { defaultReportPalette, reportPalettes, type ReportPalette } from '../shared/reportPalettes';
+import type { ReportScale } from './types';
 
-export const CLASSIC_CHART_COLORS = ['#6366f1', '#22d3ee', '#f59e0b', '#10b981', '#ef4444', '#8b5cf6', '#f97316', '#06b6d4'];
+export const reportScaleOptions: { value: ReportScale; label: string }[] = [
+  { value: 'off', label: 'Off' },
+  { value: 'range', label: 'Table min to max' },
+  { value: 'zero', label: 'Zero-centred' },
+];
 
-const palettes = {
-  editorial: ['#245b50', '#b47437', '#537b9b', '#a45359', '#73874b', '#87629a', '#387e80', '#b47b63'],
-  studio: ['#514686', '#c06183', '#487b9e', '#9a6735', '#587a56', '#8462a4', '#b45645', '#517f83'],
-  journal: ['#983f2a', '#507b72', '#b48335', '#526d95', '#855980', '#6c7948', '#a95c65', '#497a84'],
-};
+export const paletteGroups = Object.entries(reportPalettes).map(([label, schemes]) => ({
+  label,
+  options: Object.entries(schemes).map(([key, name]) => ({
+    value: key as ReportPalette,
+    label: ['Tableau10', 'Category10', 'Observable10'].includes(key) ? name : `ColorBrewer ${name}`,
+  })),
+}));
+export const reportPaletteOptions = paletteGroups.flatMap(group => group.options);
 
-export type ReportPalette = NonNullable<ChartConfig['reportPalette']>;
-
-export function getReportChartColors(palette: ReportPalette = 'theme', theme = 'editorial', accent = ''): string[] {
-  if (palette === 'classic') return CLASSIC_CHART_COLORS;
-  if (palette !== 'theme') return palettes[palette];
-  const base = Object.hasOwn(palettes, theme) ? palettes[theme as keyof typeof palettes] : palettes.editorial;
-  const validAccent = /^#[0-9a-f]{6}$/i.test(accent) ? accent : undefined;
-  return [validAccent ?? reportThemes.find(option => option.value === theme)?.accent ?? base[0], ...base.slice(1)];
+export function getReportChartColors(palette: ReportPalette = defaultReportPalette, count = 5): readonly string[] {
+  const scheme = chromatic[`scheme${palette}`];
+  // Categorical palettes have fixed colours. Sequential and diverging palettes
+  // supply discrete variants from three classes up to the provider's maximum.
+  if (typeof scheme[0] === 'string') return scheme as readonly string[];
+  const sets = scheme as ReadonlyArray<readonly string[]>;
+  const colors = sets[Math.max(3, Math.min(count, sets.length - 1))];
+  return count < 3 ? colors.slice(-Math.max(1, count)) : colors;
 }
 
 /** A white midpoint with intensity relative to the largest absolute change. */

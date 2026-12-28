@@ -52,6 +52,31 @@ export interface ChartDatum {
   values: (number | null)[];
 }
 
+// Report colors follow the full source domain, while the plotted order remains
+// the order produced by aggregation. Only the relevant expression is read here.
+export function getReportColorIndices(
+  config: ChartConfig,
+  sourceRows: Row[],
+  data: ChartDatum[],
+  seriesKeys: string[],
+  resolveColumnPath: (tableName: string, row: Row, path: string) => string,
+): { indices: number[]; count: number } {
+  const expression = config.type === 'pie' ? config.xColumn : config.groupBy;
+  if (!expression || !['pie', 'bar', 'line', 'area'].includes(config.type)) {
+    return { indices: (config.type === 'pie' ? data : seriesKeys).map((_, index) => index), count: 1 };
+  }
+  const parsed = parseColumnExpression(expression);
+  const extract = makeExtractor(config.table, resolveColumnPath, false);
+  const domain = [...new Set(sourceRows.map(row => String(extract(row, parsed))))].sort();
+  const indices = new Map(domain.map((value, index) => [value, index]));
+  return {
+    indices: config.type === 'pie'
+      ? data.map(point => indices.get(String(point.x)) ?? 0)
+      : seriesKeys.map(key => indices.get(key) ?? 0),
+    count: Math.max(1, domain.length),
+  };
+}
+
 // MONTH_ORDER maps locale month names (any locale) to their 1-based number for sorting
 const MONTH_ORDER: Record<string, number> = {};
 for (let m = 0; m < 12; m++) {

@@ -13,8 +13,8 @@ const chart = {
   id: 'chart', title: 'Sales', type: 'table', table: 'Orders', xColumn: 'Date:year',
   yColumn: 'Amount', aggregate: 'sum', tableRows: ['Region'], tableColumns: ['Date:year'],
   tablePercentChange: true, tableChangeRanking: { order: 'magnitude', limit: 5 },
-  filters: [{ column: 'Region', type: 'multi' }], reportPalette: 'editorial',
-  reportChangeScale: true, reportFilters: { region: { values: ['East'] }, date: { from: '2024-01-01', through: '' } },
+  filters: [{ column: 'Region', type: 'multi' }], reportPalette: 'Tableau10',
+  reportPercentScale: 'zero', reportFilters: { region: { values: ['East'] }, date: { from: '2024-01-01', through: '' } },
 };
 const definition = content => ({ version: 1, data: { root: { props: {} }, content } });
 const block = chart => ({ type: 'Chart', props: { id: 'chart-block', title: '', chart } });
@@ -61,4 +61,23 @@ test('table and pivot colour settings survive validation and reject unsupported 
   assert.ok(isReportDefinition(definition([table, block(encodeReportChart(pivot))])));
   assert.equal(isReportDefinition(definition([{ ...table, props: { ...table.props, valueScale: 'missing' } }])), false);
   assert.equal(decodeReportChart(encodeReportChart({ ...pivot, reportPercentScale: 'missing' })), undefined);
+});
+
+test('only published palette identifiers are accepted for reports and chart overrides', async () => {
+  const { reportPalettes } = await server.ssrLoadModule('/shared/reportPalettes.ts');
+  const { makeReportDefinition } = await server.ssrLoadModule('/src/reportTemplates.ts');
+  const report = makeReportDefinition('Annual report', 'blank');
+  assert.equal(report.data.root.props.chartPalette, 'Tableau10');
+  for (const group of Object.values(reportPalettes)) {
+    for (const chartPalette of Object.keys(group)) {
+      report.data.root.props.chartPalette = chartPalette;
+      report.data.content = [block(encodeReportChart({ ...chart, reportPalette: chartPalette }))];
+      assert.ok(isReportDefinition(report));
+    }
+  }
+  for (const invalid of ['theme', 'studio', 'classic', 'constructor', 'unknown']) {
+    report.data.root.props.chartPalette = invalid;
+    assert.equal(isReportDefinition(report), false);
+    assert.equal(decodeReportChart(encodeReportChart({ ...chart, reportPalette: invalid })), undefined);
+  }
 });

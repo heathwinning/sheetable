@@ -1,3 +1,4 @@
 import { createContext } from 'react';
+import { defaultReportPalette, type ReportPalette } from '../shared/reportPalettes';
 
-export const ChartTheme = createContext<{ theme?: string; accent?: string }>({});
+export const ChartPalette = createContext<ReportPalette>(defaultReportPalette);

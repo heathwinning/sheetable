@@ -1,25 +1,12 @@
 import { useContext, useId } from 'react';
-import { ChartTheme } from './reportChartTheme';
+import type { ReportPalette } from '../shared/reportPalettes';
+import { ChartPalette } from './reportChartTheme';
 import Select from './Select';
 import { dialogSelectStyles } from './selectStyles';
-import { getReportChartColors, type ReportPalette } from './reportChartColors';
+import { getReportChartColors, paletteGroups, reportPaletteOptions, reportScaleOptions } from './reportChartColors';
 import type { ChartConfig, ReportScale } from './types';
 
-const options: { value: ReportPalette; label: string }[] = [
-  { value: 'theme', label: 'Follow report theme' },
-  { value: 'editorial', label: 'Editorial' },
-  { value: 'studio', label: 'Studio' },
-  { value: 'journal', label: 'Journal' },
-  { value: 'classic', label: 'Classic chart colours' },
-];
-
-const scaleOptions: { value: ReportScale; label: string }[] = [
-  { value: 'off', label: 'Off' },
-  { value: 'range', label: 'Table min to max' },
-  { value: 'zero', label: 'Zero-centred' },
-];
-
-export function ScaleSelect({ label, value, onChange }: {
+function ScaleSelect({ label, value, onChange }: {
   label: string;
   value: ReportScale;
   onChange: (mode: ReportScale) => void;
@@ -28,8 +15,8 @@ export function ScaleSelect({ label, value, onChange }: {
   return (
     <div className="chart-config-field">
       <label className="app-dialog-label" htmlFor={id}>{label}</label>
-      <Select inputId={id} options={scaleOptions}
-        value={scaleOptions.find(option => option.value === value)}
+      <Select inputId={id} options={reportScaleOptions}
+        value={reportScaleOptions.find(option => option.value === value)}
         isSearchable={false} styles={dialogSelectStyles}
         onChange={option => onChange(option?.value ?? 'off')} />
       {value !== 'off' && <span aria-hidden="true" style={{ width: 64, height: 12, borderRadius: 3,
@@ -42,11 +29,11 @@ export function ReportChartAppearance({ config, onChange }: {
   config: ChartConfig;
   onChange: (config: ChartConfig) => void;
 }) {
-  const { theme, accent } = useContext(ChartTheme);
+  const chartPalette = useContext(ChartPalette);
   if (config.type === 'table') {
     const valueScale = config.reportValueScale ?? 'off';
-    const percentScale = config.reportPercentScale ?? (config.reportChangeScale ? 'zero' : 'off');
-    const totals = config.reportScaleTotals ?? !!config.reportChangeScale;
+    const percentScale = config.reportPercentScale ?? 'off';
+    const totals = config.reportScaleTotals ?? false;
     return (
       <div className="chart-config-field">
         <span className="app-dialog-label">Conditional formatting</span>
@@ -64,22 +51,24 @@ export function ReportChartAppearance({ config, onChange }: {
       </div>
     );
   }
-  const selected = options.find(option => option.value === (config.reportPalette ?? 'theme')) ?? options[0];
+  const inherited = reportPaletteOptions.find(option => option.value === chartPalette);
+  const follow = { value: '' as const, label: `Report default (${inherited?.label})` };
+  const selected = reportPaletteOptions.find(option => option.value === config.reportPalette) ?? follow;
   return (
     <div className="chart-config-field">
       <label className="app-dialog-label" htmlFor="report-chart-palette">Chart palette</label>
-      <Select
+      <Select<{ value: ReportPalette | ''; label: string }>
         inputId="report-chart-palette"
-        options={options}
+        options={[follow, ...paletteGroups]}
         value={selected}
         isSearchable={false}
         styles={dialogSelectStyles}
-        onChange={option => onChange({ ...config, reportPalette: option?.value ?? 'theme' })}
+        onChange={option => onChange({ ...config, reportPalette: option?.value || undefined })}
         formatOptionLabel={option => (
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
             <span>{option.label}</span>
             <span aria-hidden="true" style={{ display: 'inline-flex', gap: 2 }}>
-              {getReportChartColors(option.value, theme, accent).slice(0, 4).map((color, index) => (
+              {getReportChartColors(option.value || chartPalette).slice(0, 5).map((color, index) => (
                 <span key={index} style={{ width: 11, height: 11, borderRadius: 2, backgroundColor: color }} />
               ))}
             </span>

@@ -249,6 +249,7 @@
 .report-table-section :is(th, td) { text-align: start; padding: 6px; border-bottom: 1px solid var(--color-border); }
 .report-table-section th { background: var(--report-soft); }
 .report-chart { height: 265px; margin-block-start: 8px; overflow: clip; }
+.report-chart .recharts-legend-item svg path[fill]:not([fill="none"]) { stroke: var(--report-ink); stroke-opacity: .35; stroke-width: 1; }
 .report-pivot { overflow-x: auto; }
 .report-pivot table { table-layout: auto; }
 .report-pivot tbody th { background: transparent; font-weight: inherit; }

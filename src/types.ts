@@ -164,12 +164,10 @@ export interface ChartConfig {
   filters?: ChartFilterConfig[];
   /** Report blocks store these settings alongside their own chart definition. */
   reportFilters?: import('./chartFilters').ChartFilterValues;
-  reportPalette?: 'theme' | 'editorial' | 'studio' | 'journal' | 'classic';
+  reportPalette?: import('../shared/reportPalettes').ReportPalette;
   reportValueScale?: ReportScale;
   reportPercentScale?: ReportScale;
   reportScaleTotals?: boolean;
-  /** @deprecated Older reports enabled a zero-centred % scale including totals. */
-  reportChangeScale?: boolean;
 }
 
 export interface ChartLayoutItem {

@@ -1,13 +1,12 @@
 import { createPortal } from 'react-dom';
 import { decodeReportChart, encodeReportChart } from '../shared/reportChart';
 import { ChartConfigModal } from './ChartConfigModal';
-import { ChartTheme } from './reportChartTheme';
+import { defaultReportPalette } from '../shared/reportPalettes';
+import { ChartPalette } from './reportChartTheme';
 import { newChart } from './newChart';
-import Select from './Select';
-import { dialogSelectStyles } from './selectStyles';
 import { createContext, useContext, useMemo, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
-import { createUsePuck, FieldLabel, Puck, Render } from '@puckeditor/core';
+import { AutoField, createUsePuck, FieldLabel, Puck, Render } from '@puckeditor/core';
 import type { ComponentConfig, Config, ConfigParams, Field } from '@puckeditor/core';
 import { REPORT_GRID_CHILD_TYPES, reportGridCells } from '../shared/reportGrid';
 import type { ReportGridCell, ReportGridLayout } from '../shared/reportGrid';
@@ -21,8 +20,7 @@ import { ReportChart } from './ChartSheetPage';
 import { reportThemes } from './reportTemplates';
 import { INTERNAL_ROW_ID } from './types';
 import type { ChartConfig, ColumnDef } from './types';
-import { ScaleSelect } from './ReportChartAppearance';
-import { getTableScale } from './reportChartColors';
+import { getTableScale, reportPaletteOptions, reportScaleOptions } from './reportChartColors';
 import '@puckeditor/core/puck.css';
 import './ReportDocument.css';
 
@@ -135,8 +133,7 @@ function linkedChart(charts: ReturnType<typeof workbookCharts>, key: string) {
 function ChartField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const { state } = useReport();
   const [editing, setEditing] = useState<{ config: ChartConfig; isNew: boolean }>();
-  const theme = useReportPuck(({ appState }) => appState.data.root.props?.theme);
-  const accent = useReportPuck(({ appState }) => appState.data.root.props?.accent);
+  const chartPalette = useReportPuck(({ appState }) => appState.data.root.props?.chartPalette);
   const charts = workbookCharts(state);
   const local = decodeReportChart(value);
   const linked = !local && value ? linkedChart(charts, value) : undefined;
@@ -172,19 +169,24 @@ function ChartField({ value, onChange }: { value: string; onChange: (value: stri
       ) : <small>Add a workbook table to create a chart.</small>}
       {charts.length > 0 && (
         <FieldLabel label="Copy a workbook chart">
-          <Select styles={dialogSelectStyles} aria-label="Copy a workbook chart" placeholder="Choose a chart…"
-            options={charts} value={null} onChange={option => { if (option) copy(option.chart); }} />
+          {/* Puck stores the selection internally. Reset it when the copy dialog closes. */}
+          <AutoField key={editing ? 'editing' : 'choose'} field={{ type: 'select', label: 'Copy a workbook chart',
+            options: [{ label: 'Choose a chart…', value: '' }, ...charts.map(({ label, value }) => ({ label, value }))] }}
+            value="" onChange={(key: string) => {
+              const option = charts.find(chart => chart.value === key);
+              if (option) copy(option.chart);
+            }} />
         </FieldLabel>
       )}
       {editing && createPortal(
-        <ChartTheme.Provider value={{ theme, accent }}>
+        <ChartPalette.Provider value={chartPalette ?? defaultReportPalette}>
           <ChartConfigModal {...editing} reportState={state} tableIds={state.tableIds} getColumnPaths={state.getColumnPaths}
             onClose={() => setEditing(undefined)}
             onSave={config => {
               onChange(encodeReportChart(config));
               setEditing(undefined);
             }} />
-        </ChartTheme.Provider>,
+        </ChartPalette.Provider>,
         document.body,
       )}
     </div>
@@ -195,11 +197,11 @@ function TableField({ value, onChange }: { value: string; onChange: (value: stri
   const { state } = useReport();
   return (
     <FieldLabel label="Workbook table">
-      <select value={value} onChange={event => onChange(event.target.value)}>
-        <option value="">Choose a table</option>
-        {value && !state.tableIds.includes(value) && <option value={value}>{value} (missing)</option>}
-        {state.tableIds.map(table => <option key={table} value={table}>{table}</option>)}
-      </select>
+      <AutoField field={{ type: 'select', label: 'Workbook table', options: [
+        { value: '', label: 'Choose a table' },
+        ...(value && !state.tableIds.includes(value) ? [{ value, label: `${value} (missing)` }] : []),
+        ...state.tableIds.map(table => ({ value: table, label: table })),
+      ] }} value={value} onChange={onChange} />
     </FieldLabel>
   );
 }
@@ -214,12 +216,11 @@ function ScaleColumnField({ value, onChange }: { value?: string; onChange: (valu
   if (selected?.type !== 'Table' || !selected.props.valueScale || selected.props.valueScale === 'off') return null;
   const columns = state.getSchema(selected.props.table)?.columns.filter(numericColumn) ?? [];
   const options = [{ value: '', label: 'All numeric columns' },
-    ...columns.map(column => ({ value: column.name, label: column.displayName ?? column.name }))];
+    ...columns.map(column => ({ value: column.name, label: column.displayName ?? column.name })),
+    ...(value && !columns.some(column => column.name === value) ? [{ value, label: `${value} (missing)` }] : [])];
   return (
     <FieldLabel label="Apply colours to">
-      <Select styles={dialogSelectStyles} aria-label="Apply colours to" options={options}
-        value={options.find(option => option.value === (value ?? '')) ?? { value: '', label: 'Missing column' }}
-        onChange={option => onChange(option?.value ?? '')} />
+      <AutoField field={{ type: 'select', label: 'Apply colours to', options }} value={value ?? ''} onChange={onChange} />
     </FieldLabel>
   );
 }
@@ -267,7 +268,6 @@ function ReportTable({ table, title, valueScale = 'off', scaleColumn }: ReportBl
 
 function ChartBlock({ chart: key, title }: { chart: string; title: string }) {
   const { state } = useReport();
-  const { theme, accent } = useContext(ChartTheme);
   const local = useMemo(() => decodeReportChart(key), [key]);
   const chart = local ?? (key ? linkedChart(workbookCharts(state), key)?.chart : undefined);
   const hasTable = chart && state.tableIds.includes(chart.table);
@@ -280,21 +280,21 @@ function ChartBlock({ chart: key, title }: { chart: string; title: string }) {
     <section className={isPivot ? 'report-table-section' : 'report-chart-block'}>
       {(title || chart.title) && <h2>{title || chart.title}</h2>}
       <div className={isPivot ? 'report-pivot' : 'report-chart'}>
-        <ReportChart config={chart} state={state} theme={theme} accent={accent} />
+        <ReportChart config={chart} state={state} />
       </div>
     </section>
   );
 }
 
-function ReportPaper({ children, theme, accent, typography, spacing, footer }: {
-  children: ReactNode; theme: string; accent: string; typography: string; spacing: string; footer: string;
+function ReportPaper({ children, theme, accent, chartPalette = defaultReportPalette, typography, spacing, footer }: {
+  children: ReactNode; theme: string; accent: string; chartPalette?: ReportRoot['chartPalette']; typography: string; spacing: string; footer: string;
 }) {
   const style = /^#[0-9a-f]{6}$/i.test(accent) ? { '--report-accent': accent } as CSSProperties : undefined;
   return (
     <article className="report-paper" data-theme={theme} data-typography={typography} data-spacing={spacing} style={style}>
-      <ChartTheme.Provider value={{ theme, accent }}>
+      <ChartPalette.Provider value={chartPalette}>
         <div className="report-content">{children}</div>
-      </ChartTheme.Provider>
+      </ChartPalette.Provider>
       {footer && <footer className="report-footer">{footer}</footer>}
     </article>
   );
@@ -363,13 +363,14 @@ const config: ReportConfig = {
     workbook: { title: 'Workbook data', components: ['Table', 'Chart'] },
   },
   root: {
-    defaultProps: { theme: 'editorial', accent: '', typography: 'theme', spacing: 'airy', footer: '' },
+    defaultProps: { theme: 'editorial', accent: '', chartPalette: defaultReportPalette, typography: 'theme', spacing: 'airy', footer: '' },
     fields: {
       theme: { type: 'select', options: reportThemes, label: 'Theme' },
       accent: {
         type: 'custom', label: 'Accent colour',
         render: ({ value, onChange }) => <AccentField value={value} onChange={onChange} />,
       },
+      chartPalette: { type: 'select', label: 'Chart colours', options: reportPaletteOptions },
       typography: {
         type: 'select', label: 'Heading font', options: [
           { label: 'Theme default', value: 'theme' }, { label: 'Serif', value: 'serif' }, { label: 'Sans serif', value: 'sans' },
@@ -378,8 +379,8 @@ const config: ReportConfig = {
       spacing: { type: 'select', label: 'Spacing', options: [{ label: 'Airy', value: 'airy' }, { label: 'Compact', value: 'compact' }] },
       footer: { type: 'text', label: 'Footer' },
     },
-    render: ({ children, theme, accent, typography, spacing, footer }) =>
-      <ReportPaper theme={theme} accent={accent} typography={typography} spacing={spacing} footer={footer}>{children}</ReportPaper>,
+    render: ({ children, theme, accent, chartPalette, typography, spacing, footer }) =>
+      <ReportPaper theme={theme} accent={accent} chartPalette={chartPalette} typography={typography} spacing={spacing} footer={footer}>{children}</ReportPaper>,
   },
   components: {
     Grid: grid,
@@ -461,8 +462,7 @@ const config: ReportConfig = {
       fields: {
         title: { type: 'text', label: 'Heading' },
         table: { type: 'custom', label: 'Workbook table', render: ({ value, onChange }) => <TableField value={value} onChange={onChange} /> },
-        valueScale: { type: 'custom', render: ({ value, onChange }) =>
-          <ScaleSelect label="Colour scale" value={value ?? 'off'} onChange={onChange} /> },
+        valueScale: { type: 'select', label: 'Colour scale', options: reportScaleOptions },
         scaleColumn: { type: 'custom', render: ({ value, onChange }) =>
           <ScaleColumnField value={value} onChange={onChange} /> },
       },

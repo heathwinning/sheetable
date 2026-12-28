@@ -1,3 +1,4 @@
+import { isReportPalette } from './reportPalettes';
 import type { ChartConfig } from '../src/types';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -51,9 +52,9 @@ export function decodeReportChart(value: string): ChartConfig | undefined {
     filterOperator: oneOf('eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'contains', 'is_empty', 'is_not_empty'),
     filterValue: string,
     filters: arrayOf(v => isRecord(v) && string(v.column) && optional(v, { type: oneOf('multi', 'single', 'range') })),
-    reportPalette: oneOf('theme', 'editorial', 'studio', 'journal', 'classic'),
+    reportPalette: isReportPalette,
     reportValueScale: isReportScale, reportPercentScale: isReportScale, reportScaleTotals: boolean,
-    reportChangeScale: boolean, reportFilters: filterValues,
+    reportFilters: filterValues,
   });
   return valid ? chart as unknown as ChartConfig : undefined;
 }

@@ -1,3 +1,4 @@
+import * as chromatic from 'd3-scale-chromatic';
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
@@ -11,16 +12,23 @@ const server = await createServer({
   appType: 'custom',
 });
 after(() => server.close());
-const { getReportChartColors, getTableScale, CLASSIC_CHART_COLORS } =
+const { getReportChartColors, getTableScale, reportPaletteOptions } =
   await server.ssrLoadModule('/src/reportChartColors.ts');
 const { ReportChart } = await server.ssrLoadModule('/src/ChartSheetPage.tsx');
 
-test('report palettes follow theme and accent with explicit palette overrides', () => {
-  assert.equal(getReportChartColors('theme', 'studio')[0], '#514686');
-  assert.equal(getReportChartColors('theme', 'journal', '#123456')[0], '#123456');
-  assert.equal(getReportChartColors('theme', 'journal', 'invalid')[0], '#983f2a');
-  assert.equal(getReportChartColors('editorial', 'studio', '#123456')[0], '#245b50');
-  assert.deepEqual(getReportChartColors('classic'), CLASSIC_CHART_COLORS);
+test('the report catalogue exposes all D3 discrete schemes in provider order', () => {
+  assert.deepEqual(getReportChartColors(), chromatic.schemeTableau10);
+  assert.deepEqual(reportPaletteOptions.map(option => 'scheme' + option.value).sort(),
+    Object.keys(chromatic).filter(key => key.startsWith('scheme')).sort());
+  for (const { value } of reportPaletteOptions) {
+    const source = chromatic['scheme' + value];
+    for (const count of [1, 2, 3, 5, 8, 9, 11, 12]) {
+      const colors = getReportChartColors(value, count);
+      if (typeof source[0] === 'string') assert.deepEqual(colors, source);
+      else if (count < 3) assert.deepEqual(colors, source[3].slice(-count));
+      else assert.deepEqual(colors, source[Math.min(count, source.length - 1)]);
+    }
+  }
 });
 
 test('change scale is symmetric, bounded and ignores missing and nonfinite values', () => {
@@ -51,7 +59,7 @@ test('report filters apply to pivot totals and change cells alone receive color'
     id: 'pivot', title: 'Pivot', type: 'table', table: 'sales',
     xColumn: 'item', yColumn: 'amount', aggregate: 'sum',
     tableRows: ['item'], tableColumns: ['year'], tablePercentChange: true,
-    reportChangeScale: true, filters: [{ column: 'region', type: 'single' }],
+    reportPercentScale: 'zero', reportScaleTotals: true, filters: [{ column: 'region', type: 'single' }],
   };
   const [filter] = getChartFilters(config, columns);
   config.reportFilters = { [filter.key]: { values: ['North'] } };
@@ -63,7 +71,7 @@ test('report filters apply to pivot totals and change cells alone receive color'
   assert.match(html, /rgb\(107, 190, 134\)/);
   assert.doesNotMatch(html, /scope="row">B</);
   assert.equal((html.match(/background-color:/g) ?? []).length, 2);
-  const plain = renderToStaticMarkup(React.createElement(ReportChart, { config: { ...config, reportChangeScale: false }, state }));
+  const plain = renderToStaticMarkup(React.createElement(ReportChart, { config: { ...config, reportPercentScale: 'off' }, state }));
   assert.doesNotMatch(plain, /background-color:/);
 });
 
