@@ -38,7 +38,7 @@ const MONTH_YEAR_FORMAT = new Intl.DateTimeFormat(undefined, { month: 'short', y
 const RATE_FORMAT = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 6 });
 
 // Format a numeric value using chartFormat (calc + template), falling back to legacy ColumnModifier
-function formatValue(n: number, config: Pick<ChartConfig, 'valueFormat' | 'yModifier'>): string {
+function formatValue(n: number, config: Pick<ChartConfig, 'valueCalc' | 'valueFormat' | 'yModifier'>): string {
   return applyChartValueFormat(n, config);
 }
 
@@ -593,7 +593,7 @@ const ChartRendererInner: React.FC<{
       tickFormatter={xTickFormatter}
     />
   );
-  const hasValueFormat = !!(config.valueFormat || config.yModifier);
+  const hasValueFormat = !!(config.valueCalc || config.valueFormat || config.yModifier);
   const yTickFormatter = hasValueFormat ? (v: number) => formatValue(v, config)
     : isRate ? (v: number) => RATE_FORMAT.format(v) : undefined;
   const tooltipFormatter = yTickFormatter ? (v: unknown) => [yTickFormatter(Number(v)), undefined] : undefined;
@@ -625,7 +625,7 @@ const ChartRendererInner: React.FC<{
           <Pie {...outline} isAnimationActive={false} data={pieData} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius="70%">
             {pieData.map((entry, i) => <Cell key={i} fill={entry.fill} />)}
           </Pie>
-          <Tooltip contentStyle={tooltipStyle} />
+          <Tooltip formatter={tooltipFormatter} contentStyle={tooltipStyle} />
           {legend}
         </PieChart>
       </ResponsiveContainer>

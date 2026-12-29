@@ -11,7 +11,8 @@ import { useSheetRows } from './useSheetRows';
 import type { UseAppStateReturn } from './useAppState';
 import { ChartRateConfig, type ChartRateMode } from './ChartRateConfig';
 import { ColumnExpressionSelect } from './ColumnExpressionSelect';
-import { getColumnFormatPresets, previewColumnDisplayFormat } from './columnDisplayFormat';
+import { getColumnFormatPresets } from './columnDisplayFormat';
+import { previewChartValueFormat } from './chartFormat';
 import { dialogSelectStyles } from './selectStyles';
 import type { AggregateFunc, ChartConfig, ChartFilterConfig, ChartFilterType, ChartType } from './types';
 
@@ -206,7 +207,7 @@ export const ChartConfigModal: FC<{
     : RATE_AGGREGATE_OPTIONS.find(option => option.value === draft.aggregate)?.label;
   const needsYCol = (isRolling && !legacyRolling)
     || (draft.aggregate !== 'count' && (draft.aggregate !== 'none' || usesRateAxis));
-  const showValueFormat = usesRateAxis || (needsYCol && !!draft.yColumn);
+  const showValueFormat = usesRateAxis || draft.aggregate === 'count' || (needsYCol && !!draft.yColumn);
   const xColumnLabel = hasAxes ? 'X column' : 'Slice column';
   const yColumnLabel = hasAxes ? 'Y column' : 'Value column';
   const showComparison = isTableType && !!draft.tableColumns?.[0];
@@ -490,13 +491,18 @@ export const ChartConfigModal: FC<{
             )}
             {showValueFormat && (
               <div className="chart-config-field">
+                <label className="app-dialog-label" htmlFor={id + '-value-calc'}>Value calculation <span className="chart-config-optional">(optional)</span></label>
+                <input id={id + '-value-calc'} className="app-dialog-input" value={draft.valueCalc ?? ''}
+                  placeholder="e.g. value / 1000" spellCheck={false}
+                  onChange={event => set('valueCalc', event.target.value || undefined)} />
+                <p className="chart-config-hint">Use <code>value</code> for the aggregated number. Calculations only change the displayed result.</p>
                 <FormatField
                   label="Value display format"
                   value={draft.valueFormat ?? ''}
                   options={getColumnFormatPresets('decimal')}
                   onChange={value => set('valueFormat', value || undefined)}
                   placeholder="e.g. {value:,.2f} or ${value:,.0f}"
-                  preview={previewColumnDisplayFormat('decimal', draft.valueFormat ?? '')}
+                  preview={previewChartValueFormat(draft.valueFormat ?? '', draft.valueCalc)}
                 />
               </div>
             )}
@@ -540,13 +546,14 @@ export const ChartConfigModal: FC<{
           {reportState && <ReportChartAppearance config={draft} onChange={setDraft} />}
           <section className="chart-config-section" aria-labelledby={id + '-filters'}>
             <div className="chart-config-filters-header">
-              <h3 id={id + '-filters'}>Filters <span className="chart-config-optional">(optional)</span></h3>
+              <h3 id={id + '-filters'}>{reportState ? 'Fixed data filters' : 'Filters'} <span className="chart-config-optional">(optional)</span></h3>
               <button
                 type="button"
                 className="btn-secondary btn-sm"
                 onClick={() => setDraft(d => ({ ...d, filters: [...(d.filters ?? []), { column: '' }] }))}
               >+ Add filter</button>
             </div>
+            {reportState && <p className="chart-config-hint">Choose a column to select its values or range. These filters apply to input rows before aggregation and are fixed for report viewers.</p>}
             {(draft.filters ?? []).map((f, i) => (
               <div key={i} className="chart-config-filter">
                 <div className="chart-config-pair">

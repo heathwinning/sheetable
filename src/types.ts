@@ -151,6 +151,8 @@ export interface ChartConfig {
   tableRowDimSort?: ('asc' | 'desc' | 'none')[];
   /** Per-dimension sort for table column dimensions. Each entry is 'asc', 'desc', or 'none'. */
   tableColDimSort?: ('asc' | 'desc' | 'none')[];
+  /** Expression applied to the aggregated value for display only. */
+  valueCalc?: string;
   /** D3 display template for the aggregated value. For example, "{value:,.2f} kg". */
   valueFormat?: string;
   /** @deprecated use valueCalc / valueFormat */

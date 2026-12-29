@@ -46,7 +46,7 @@ export function decodeReportChart(value: string): ChartConfig | undefined {
     rowOrder: oneOf('natural', 'label-asc', 'label-desc', 'value-asc', 'value-desc'),
     colOrder: oneOf('natural', 'label-asc', 'label-desc', 'value-asc', 'value-desc'),
     tableRowDimSort: arrayOf(oneOf('asc', 'desc', 'none')), tableColDimSort: arrayOf(oneOf('asc', 'desc', 'none')),
-    valueFormat: string,
+    valueCalc: string, valueFormat: string,
     yModifier: v => isRecord(v) && optional(v, { multiplier: number, divisor: number, thousands: boolean,
       decimals: number, prefix: string, suffix: string }),
     stacked: boolean, filterColumn: string,

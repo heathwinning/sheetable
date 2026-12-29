@@ -1,4 +1,4 @@
-import { applyValueFormat } from './chartFormat';
+import { applyValueFormat, numericFormatSample } from './chartFormat';
 import { parseTemporalUnknown } from './dateFormat';
 import type { ColumnType } from './types';
 
@@ -115,7 +115,7 @@ export function previewColumnDisplayFormat(type: ColumnType, template: string): 
   const format = getColumnDisplayFormat(type, template);
   if (!kind || !format) return '';
   const samples: Record<FormatKind, string> = {
-    number: /\{value:[^}]*[%p]\}/.test(template) ? '0.125' : '1234.567',
+    number: String(numericFormatSample(template)),
     date: '2026/04/03',
     datetime: '2026/04/03 14:30:00',
     text: 'Sheetable',

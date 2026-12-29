@@ -93,6 +93,15 @@ export function applyValueFormat(tpl: string, ctx: Record<string, unknown>): str
   });
 }
 
+export function numericFormatSample(template: string): number {
+  return /\{value:[^}]*[%p]\}/.test(template) ? 0.125 : 1234.567;
+}
+
+export function previewChartValueFormat(template: string, valueCalc?: string): string {
+  if (!template && !valueCalc) return '';
+  return applyChartValueFormat(numericFormatSample(template), { valueFormat: template, valueCalc });
+}
+
 // ── Legacy ColumnModifier fallback ────────────────────────────────────────────
 
 function legacyFormat(n: number, mod: ColumnModifier): string {
@@ -135,6 +144,8 @@ export function applyChartValueFormat(
   }
 
   const calculated = valueCalc ? getCalc(valueCalc)(rawValue, rowCtx) : rawValue;
+
+  if (!Number.isFinite(calculated)) return '—';
 
   if (valueFormat) {
     const ctx: Record<string, unknown> = { value: calculated, ...rowCtx };

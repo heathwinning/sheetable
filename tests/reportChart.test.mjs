@@ -93,3 +93,15 @@ test('palette directions persist at both levels and accept only known values', (
   assert.equal(isReportDefinition(report), false);
   assert.equal(decodeReportChart(encodeReportChart({ ...config, reportDirection: 'invalid' })), undefined);
 });
+
+test('value calculation and format survive report validation', () => {
+  const config = { ...chart, valueCalc: 'value / 1000', valueFormat: '{value:,.2f} km' };
+  const encoded = encodeReportChart(config);
+  assert.deepEqual(decodeReportChart(encoded), config);
+  assert.ok(isReportDefinition(definition([block(encoded)])));
+  for (const valueCalc of [42, {}, null]) {
+    const invalid = encodeReportChart({ ...config, valueCalc });
+    assert.equal(decodeReportChart(invalid), undefined);
+    assert.equal(isReportDefinition(definition([block(invalid)])), false);
+  }
+});
