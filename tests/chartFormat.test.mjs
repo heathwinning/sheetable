@@ -9,7 +9,7 @@ const server = await createServer({
   appType: 'custom',
 });
 after(() => server.close());
-const { applyChartValueFormat, previewChartValueFormat } = await server.ssrLoadModule('/src/chartFormat.ts');
+const { applyChartValueFormat, chartFormatForEditing, previewChartValueFormat } = await server.ssrLoadModule('/src/chartFormat.ts');
 const { getColumnDisplayFormat } = await server.ssrLoadModule('/src/columnDisplayFormat.ts');
 
 const format = (value, valueFormat) => applyChartValueFormat(value, { valueFormat });
@@ -31,8 +31,22 @@ test('existing formats and literal suffixes remain supported', () => {
   assert.equal(format(0.125, '{value:.1%}'), '12.5%');
 });
 
-test('preview applies the calculation before formatting its sample', () => {
-  assert.equal(previewChartValueFormat('{value:,.2f} km', 'value / 1000'), '1.23 km');
+test('inline expressions calculate independently for each placeholder', () => {
+  assert.equal(format(1234567, '{value/1000:.2f} km'), '1234.57 km');
+  assert.equal(format(12, '{value*3:.1f} units'), '36.0 units');
+  assert.equal(format(-12, '{abs(value):.2f}'), '12.00');
+  assert.equal(format(1500, '{value/1000:.2f} km / {value*3:,.0f} m'), '1.50 km / 4,500 m');
+});
+
+test('invalid and nonfinite inline expressions display an em dash', () => {
+  assert.equal(format(12, '{value/0:.2f}'), '—');
+  assert.equal(format(12, '{value + : .2f}'), '—');
+  assert.equal(format(Infinity, '{value:.2f}'), '—');
+  assert.equal(format(NaN, '{value:.2f}'), '—');
+});
+
+test('preview evaluates the template on its sample', () => {
+  assert.equal(previewChartValueFormat('{value/1000:.2f} km'), '1.23 km');
   assert.equal(previewChartValueFormat('{value:,.2f}'), '1,234.57');
   assert.equal(previewChartValueFormat('{value:.1%}'), '12.5%');
 });
@@ -45,4 +59,17 @@ test('ordinary column formatting retains its existing template behavior', () => 
   assert.equal(text('Hello'), 'HELLO');
   const bool = getColumnDisplayFormat('bool', '{yesNo}');
   assert.equal(bool('true'), 'Yes');
+  assert.equal(bool('false'), 'No');
+  assert.equal(bool('unknown'), 'unknown');
+  const date = getColumnDisplayFormat('date', '{date:%d/%m/%Y}');
+  assert.equal(date('2026/04/03'), '03/04/2026');
+  assert.equal(date('invalid'), 'invalid');
+});
+
+test('editing a saved calculation shows the expression in each value placeholder', () => {
+  const config = { valueCalc: '{value} / 1000', valueFormat: '{value:.2f} km ({value:.3f})' };
+  const template = chartFormatForEditing(config);
+  assert.equal(template, '{value / 1000:.2f} km ({value / 1000:.3f})');
+  assert.equal(format(1234, template), applyChartValueFormat(1234, config));
+  assert.equal(chartFormatForEditing({ valueCalc: 'value * 2' }), '{value * 2}');
 });

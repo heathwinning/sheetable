@@ -12,7 +12,7 @@ import type { UseAppStateReturn } from './useAppState';
 import { ChartRateConfig, type ChartRateMode } from './ChartRateConfig';
 import { ColumnExpressionSelect } from './ColumnExpressionSelect';
 import { getColumnFormatPresets } from './columnDisplayFormat';
-import { previewChartValueFormat } from './chartFormat';
+import { chartFormatForEditing, previewChartValueFormat } from './chartFormat';
 import { dialogSelectStyles } from './selectStyles';
 import type { AggregateFunc, ChartConfig, ChartFilterConfig, ChartFilterType, ChartType } from './types';
 
@@ -208,6 +208,7 @@ export const ChartConfigModal: FC<{
   const needsYCol = (isRolling && !legacyRolling)
     || (draft.aggregate !== 'count' && (draft.aggregate !== 'none' || usesRateAxis));
   const showValueFormat = usesRateAxis || draft.aggregate === 'count' || (needsYCol && !!draft.yColumn);
+  const valueFormat = chartFormatForEditing(draft);
   const xColumnLabel = hasAxes ? 'X column' : 'Slice column';
   const yColumnLabel = hasAxes ? 'Y column' : 'Value column';
   const showComparison = isTableType && !!draft.tableColumns?.[0];
@@ -491,19 +492,15 @@ export const ChartConfigModal: FC<{
             )}
             {showValueFormat && (
               <div className="chart-config-field">
-                <label className="app-dialog-label" htmlFor={id + '-value-calc'}>Value calculation <span className="chart-config-optional">(optional)</span></label>
-                <input id={id + '-value-calc'} className="app-dialog-input" value={draft.valueCalc ?? ''}
-                  placeholder="e.g. value / 1000" spellCheck={false}
-                  onChange={event => set('valueCalc', event.target.value || undefined)} />
-                <p className="chart-config-hint">Use <code>value</code> for the aggregated number. Calculations only change the displayed result.</p>
                 <FormatField
                   label="Value display format"
-                  value={draft.valueFormat ?? ''}
+                  value={valueFormat}
                   options={getColumnFormatPresets('decimal')}
-                  onChange={value => set('valueFormat', value || undefined)}
-                  placeholder="e.g. {value:,.2f} or ${value:,.0f}"
-                  preview={previewChartValueFormat(draft.valueFormat ?? '', draft.valueCalc)}
+                  onChange={value => setDraft(d => ({ ...d, valueCalc: undefined, valueFormat: value || undefined }))}
+                  placeholder="e.g. {value/1000:.2f} kg"
+                  preview={previewChartValueFormat(valueFormat)}
                 />
+                <p className="chart-config-hint">Use <code>{'{value/1000:.2f} kg'}</code> to divide by 1,000 and show two decimal places, or <code>{'{value*2}'}</code> to double the displayed value.</p>
               </div>
             )}
           </section>
