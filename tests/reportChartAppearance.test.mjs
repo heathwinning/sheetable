@@ -104,6 +104,21 @@ test('scale contrast, fills, and total participation', () => {
   assert.equal(columnStyle(rows, column({ type: 'off' }))(rows[0]), undefined);
 });
 
+test('custom scale midpoint uses equal distances on both sides and an optional neutral colour', () => {
+  const rows = [-2, 2, 6, 10].map(x => ({ x }));
+  const format = { ...scaleFormat(), midpoint: 2, midColor: '#123456' };
+  const style = columnStyle(rows, column(format));
+  const colorAt = x => background(style({ x }));
+  assert.equal(colorAt(2), '#123456');
+  assert.equal(colorAt(-2), normalized(interpolateRgb(lowColor, '#123456')(0.5)));
+  assert.equal(colorAt(6), normalized(interpolateRgb('#123456', highColor)(0.5)));
+  assert.equal(colorAt(10), normalized(highColor));
+  const defaultNeutral = columnStyle(rows, column({ ...scaleFormat(), midpoint: 2 }));
+  assert.equal(background(defaultNeutral({ x: 2 })), neutralColor);
+  const equal = columnStyle([{ x: 5 }, { x: 5 }], column({ ...scaleFormat(), midpoint: 5, midColor: '#123456' }));
+  assert.equal(background(equal({ x: 5 })), '#123456');
+});
+
 test('report filters apply to pivot totals and change cells alone receive color', async () => {
   const columns = [
     { path: 'item', label: 'Item', type: 'text' },

@@ -8,8 +8,8 @@ import { dialogSelectStyles } from './selectStyles';
 
 const option = (value: string) => ({ value, label: value || '(Blank)' });
 
-function gradient(low: string, high: string) {
-  return { backgroundImage: `linear-gradient(to right, ${low}, #fff, ${high})` };
+function gradient(low: string, high: string, middle: string) {
+  return { backgroundImage: `linear-gradient(to right, ${low}, ${middle}, ${high})` };
 }
 
 function ColumnFormatDialog<T>({ column, onApply, onClose }: {
@@ -20,6 +20,12 @@ function ColumnFormatDialog<T>({ column, onApply, onClose }: {
   const [type, setType] = useState(initial?.type === 'scale' && !column.number ? 'off' : initial?.type ?? 'off');
   const [colors, setColors] = useState(initial?.type === 'scale'
     ? { low: initial.low, high: initial.high } : tableSchemes[0]);
+  const multiplier = column.percentage ? 100 : 1;
+  const [midpoint, setMidpoint] = useState(() => {
+    const value = initial?.type === 'scale' ? initial.midpoint ?? 0 : 0;
+    return column.percentage ? String(Number((value * multiplier).toPrecision(15))) : String(value);
+  });
+  const [midColor, setMidColor] = useState(initial?.type === 'scale' ? initial.midColor ?? '#ffffff' : '#ffffff');
   const [color, setColor] = useState(initial?.type === 'fill' ? initial.color : '#dbeafe');
   const [includeTotal, setIncludeTotal] = useState(initial?.type !== 'off' && !!initial?.includeTotal);
   const total = column.hasTotal ? { includeTotal } : {};
@@ -30,7 +36,8 @@ function ColumnFormatDialog<T>({ column, onApply, onClose }: {
       <h2 id={title} className="app-dialog-title">Format {column.description ?? column.label}</h2>
       <form onSubmit={event => {
         event.preventDefault();
-        onApply(type === 'scale' ? { type, low: colors.low, high: colors.high, ...total }
+        onApply(type === 'scale' ? { type, low: colors.low, high: colors.high,
+          midpoint: Number(midpoint) / multiplier, midColor, ...total }
           : type === 'fill' ? { type, color, ...total } : { type });
         event.currentTarget.closest('dialog')?.close();
       }}>
@@ -48,19 +55,29 @@ function ColumnFormatDialog<T>({ column, onApply, onClose }: {
             <legend className="app-dialog-label">Gradient presets</legend>
             {tableSchemes.map(scheme => <button key={scheme.label} type="button" title={scheme.label}
               aria-label={scheme.label} aria-pressed={colors.low === scheme.low && colors.high === scheme.high}
-              style={gradient(scheme.low, scheme.high)} onClick={() => setColors(scheme)} />)}
+              style={gradient(scheme.low, scheme.high, midColor)} onClick={() => setColors(scheme)} />)}
           </fieldset>
           <div className="report-format-gradient">
-            <div className="report-format-preview" style={gradient(colors.low, colors.high)} aria-hidden />
+            <div className="report-format-preview" style={gradient(colors.low, colors.high, midColor)} aria-hidden />
             <div className="report-format-stops">
               <label>Low <input type="color" value={colors.low}
                 onChange={event => setColors({ ...colors, low: event.target.value })} /></label>
-              <span>Zero</span>
+              <label>Midpoint <input type="color" aria-label="Midpoint colour" value={midColor}
+                onChange={event => setMidColor(event.target.value)} /></label>
               <label>High <input type="color" value={colors.high}
                 onChange={event => setColors({ ...colors, high: event.target.value })} /></label>
             </div>
-            <button type="button" className="btn-secondary btn-sm"
-              onClick={() => setColors({ low: colors.high, high: colors.low })}>Swap colours</button>
+            <label className="app-dialog-field">
+              <span className="app-dialog-label">Midpoint value{column.percentage ? ' (%)' : ''}</span>
+              <input type="number" required step="any" className="app-dialog-input" value={midpoint}
+                onChange={event => setMidpoint(event.target.value)} />
+            </label>
+            <div className="report-format-actions">
+              <button type="button" className="btn-secondary btn-sm"
+                onClick={() => setColors({ low: colors.high, high: colors.low })}>Swap colours</button>
+              <button type="button" className="btn-secondary btn-sm"
+                onClick={() => { setMidpoint('0'); setMidColor('#ffffff'); }}>Reset midpoint</button>
+            </div>
           </div>
         </>}
         {type === 'fill' && <label className="app-dialog-field">

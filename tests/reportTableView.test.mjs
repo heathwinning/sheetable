@@ -84,3 +84,19 @@ test('report column formats allow only recognised types and six-digit hex colour
     assert.equal(valid(format), false);
   }
 });
+
+test('scale formats validate optional finite midpoints and six-digit midpoint colours', () => {
+  const valid = format => isReportDefinition({ version: 1, data: { root: { props: {} },
+    content: [{ type: 'Table', props: { id: 't', title: '', table: 'Sales',
+      view: { ...view, formats: { value: format } } } }] } });
+  const scale = { type: 'scale', low: '#d73027', high: '#1a9850' };
+  assert.equal(valid({ ...scale, midpoint: -2.5, midColor: '#Ab12EF' }), true);
+  assert.equal(valid({ ...scale, midpoint: 0 }), true);
+  assert.equal(valid({ ...scale, midColor: '#ffffff' }), true);
+  for (const midpoint of [NaN, Infinity, -Infinity, '0', null]) {
+    assert.equal(valid({ ...scale, midpoint }), false);
+  }
+  for (const midColor of ['red', '#fff', '#12345g', '', null, 123]) {
+    assert.equal(valid({ ...scale, midColor }), false);
+  }
+});

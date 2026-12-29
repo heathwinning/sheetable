@@ -59,7 +59,7 @@ export function getReportChartColors(palette: ReportPalette = defaultReportPalet
   return reversed ? colors.reverse() : colors;
 }
 
-// Only use the ColorBrewer endpoints. Zero is always pure white.
+// Use ColorBrewer endpoints with an independently configurable midpoint.
 function endpoints(label: string, colors: string[]) {
   return { label, low: colors[0], high: colors[colors.length - 1] };
 }
@@ -95,11 +95,13 @@ export function columnStyle<T>(rows: T[], column: ReportColumn<T>, totalRow?: T)
   }
   if (!number) return () => undefined;
   const values = totalRow !== undefined && format.includeTotal ? [...rows, totalRow] : rows;
+  const { midpoint = 0, midColor = '#ffffff' } = format;
   const magnitude = max(values, row => {
     const value = number(row);
-    return value != null && Number.isFinite(value) ? Math.abs(value) : undefined;
+    return value != null && Number.isFinite(value) ? Math.abs(value - midpoint) : undefined;
   }) ?? 0;
-  const scale = scaleDiverging([-magnitude, 0, magnitude], [format.low, '#ffffff', format.high]).clamp(true);
+  const scale = scaleDiverging([midpoint - magnitude, midpoint, midpoint + magnitude],
+    [format.low, midColor, format.high]).clamp(true);
   return (row: T) => {
     if (row === totalRow && !format.includeTotal) return;
     const value = number(row);

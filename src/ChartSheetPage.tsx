@@ -304,7 +304,8 @@ function ReportPivotTable({ config, colDefs, rowData, totalRow }: {
       : undefined;
     const header: Column = {
       key, label, description: fieldType === '_change' ? keyPath.join(' · ') : [...path, label].join(' · '),
-      hasTotal: !!totalRow, format: columnFormat(view, key, legacy, config.reportScaleTotals),
+      percentage: fieldType === '_change', hasTotal: !!totalRow,
+      format: columnFormat(view, key, legacy, config.reportScaleTotals),
       display: row => field.startsWith('_change_') ? formatChange(row[field])
         : typeof row[field] === 'number' ? formatValue(row[field], config) : String(row[field] ?? ''),
       number: numeric ? row => typeof row[field] === 'number' ? row[field] : undefined : undefined,

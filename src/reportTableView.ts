@@ -7,6 +7,7 @@ export type ReportColumn<T> = {
   description?: string;
   format?: ReportColumnFormat;
   hasTotal?: boolean;
+  percentage?: boolean;
   display: (row: T) => string;
   number?: (row: T) => number | undefined;
 };

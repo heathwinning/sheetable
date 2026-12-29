@@ -12,7 +12,7 @@ export type ReportSummary = { id: string; name: string };
 export type ReportRoot = { theme: string; accent: string; chartPalette?: ReportPalette; chartDirection?: ReportDirection; typography: string; spacing: string; footer: string };
 export type ReportColumnFormat =
   | { type: 'off' }
-  | { type: 'scale'; low: string; high: string; includeTotal?: boolean }
+  | { type: 'scale'; low: string; high: string; midpoint?: number; midColor?: string; includeTotal?: boolean }
   | { type: 'fill'; color: string; includeTotal?: boolean };
 export type ReportTableView = {
   formats?: Record<string, ReportColumnFormat>;
@@ -46,7 +46,9 @@ function isColumnFormat(value: unknown): value is ReportColumnFormat {
   if (!isRecord(value) || (value.includeTotal !== undefined && typeof value.includeTotal !== 'boolean')) return false;
   const color = (input: unknown) => typeof input === 'string' && /^#[0-9a-f]{6}$/i.test(input);
   return value.type === 'off' || (value.type === 'fill' && color(value.color))
-    || (value.type === 'scale' && color(value.low) && color(value.high));
+    || (value.type === 'scale' && color(value.low) && color(value.high)
+      && (value.midpoint === undefined || Number.isFinite(value.midpoint))
+      && (value.midColor === undefined || color(value.midColor)));
 }
 
 function isReportProps(value: unknown): boolean {
