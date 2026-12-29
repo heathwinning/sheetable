@@ -288,8 +288,10 @@ function ReportPivotTable({ config, colDefs, rowData, totalRow }: {
     const field = column.field;
     const label = column.headerName ?? '';
     const numeric = column.type === 'numericColumn';
+    // Flat comparison headers retain their previous grouped sort and filter keys.
+    const keyPath = column.context?.reportHeaderPath ?? [...path, label];
     const header: Column = {
-      key: JSON.stringify([numeric ? field.replace(/_\d+$/, '') : field, ...path, label]), label,
+      key: JSON.stringify([numeric ? field.replace(/_\d+$/, '') : field, ...keyPath]), label,
       display: row => field.startsWith('_change_') ? formatChange(row[field])
         : typeof row[field] === 'number' ? formatValue(row[field], config) : String(row[field] ?? ''),
       number: numeric ? row => typeof row[field] === 'number' ? row[field] : undefined : undefined,
@@ -468,7 +470,7 @@ const ChartRendererInner: React.FC<{
     const buildColGroup = (indices: number[], level: number): (ColDef | ColGroupDef)[] => {
       const groups = group(indices, i => pivot.colKeys[i][level]);
       const leaf = level === colDims.length - 1;
-      return Array.from(groups, ([label, members]) => {
+      return Array.from(groups).flatMap<ColDef | ColGroupDef>(([label, members]) => {
         const headerName = fmtDimVal(label, colDims[level]);
         const outer = compare && level === 0;
         const field = leaf ? `_col_${members[0]}` : `_subtotal_${subtotals.length}`;
@@ -476,18 +478,20 @@ const ChartRendererInner: React.FC<{
         if (leaf && !outer) return value;
         if (!leaf) subtotals.push({ field, indices: members, outerKey: outer ? label : undefined });
 
-        const summary: ColDef[] = [{
-          ...value, headerName: leaf ? 'Total' : 'Subtotal', cellStyle: leaf ? undefined : subtotalCellStyle,
-        }];
+        const summary: ColDef[] = [leaf
+          ? { ...value, context: { reportHeaderPath: [headerName, 'Total'] } }
+          : { ...value, headerName: 'Subtotal', cellStyle: subtotalCellStyle }];
         const comparison = outer && pivot.comparisons.get(label);
         if (comparison) {
           summary.push({
             headerName: '% change', field: comparison.field, type: 'numericColumn', sortable: true,
+            context: leaf ? { reportHeaderPath: [headerName, '% change'] } : undefined,
             headerTooltip: `Change from ${fmtDimVal(comparison.previous, colDims[0])}`,
             valueFormatter: p => formatChange(p.value), initialWidth: 100, cellStyle: subtotalCellStyle,
           });
         }
-        const details = leaf ? [] : buildColGroup(members, level + 1);
+        if (leaf) return summary;
+        const details = buildColGroup(members, level + 1);
         return {
           headerName,
           children: config.tableTotalPosition === 'start' ? [...summary, ...details] : [...details, ...summary],
