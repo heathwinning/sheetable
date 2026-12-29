@@ -1,5 +1,5 @@
 import { useCallback, useId, useRef, useState } from 'react';
-import type { FC, ReactNode } from 'react';
+import type { FC } from 'react';
 import { encodeReportChart } from '../shared/reportChart';
 import Select from './Select';
 import FormatField from './FormatField';
@@ -115,13 +115,7 @@ const DimConfigGrid: FC<{
 const TOTAL_POSITION_OPTIONS = [
   { value: 'start', label: 'At start' },
   { value: 'end', label: 'At end' },
-];
-
-const TABLE_CHANGE_RANKING_OPTIONS = [
-  { value: 'all', label: 'All rows' },
-  { value: 'magnitude', label: 'Largest changes' },
-  { value: 'highest', label: 'Highest % change' },
-  { value: 'lowest', label: 'Lowest % change' },
+  { value: 'none', label: 'None' },
 ] as const;
 
 const FILTER_TYPE_OPTIONS: { value: ChartFilterType; label: string }[] = [
@@ -181,7 +175,6 @@ type ReportChartConfigProps = ChartConfigFieldsProps & {
   reportState: UseAppStateReturn;
   value: string;
   onChange: (value: string) => void;
-  renderPicker: (copy: (config: ChartConfig) => void) => ReactNode;
 };
 
 function chartDraft(config: ChartConfig): ChartConfig {
@@ -200,25 +193,22 @@ function chartValidation(draft: ChartConfig, paths: ReturnType<ChartConfigFields
   const needsYCol = (isRolling && draft.yTransform !== 'rate')
     || (draft.aggregate !== 'count' && (draft.aggregate !== 'none' || usesRateAxis));
   const showComparison = isTableType && !!draft.tableColumns?.[0];
-  const ranking = showComparison && draft.tablePercentChange ? draft.tableChangeRanking : undefined;
-  const validLimit = !ranking || (Number.isSafeInteger(ranking.limit) && ranking.limit > 0);
   const reportFilters = report ? getChartFilters(draft, paths) : [];
   const validReportRanges = reportFilters.every(filter => {
     const value = draft.reportFilters?.[filter.key];
     return filter.type !== 'range' || !value || 'values' in value || !!chartRangeBounds(value, filter.kind);
   });
   const completeFilters = !report || (draft.filters ?? []).every(filter => !!filter.column);
-  const canSave = validLimit && validReportRanges && completeFilters && (isTableType
+  const canSave = validReportRanges && completeFilters && (isTableType
     ? !!draft.tableRows?.length && draft.tableRows.every(Boolean) && (draft.tableColumns ?? []).every(Boolean)
     : !!draft.xColumn) && (!needsYCol || !!draft.yColumn) && !invalidRate && (!isRolling || !!rollingWindow);
   const saveable = canSave ? {
     ...draft,
     tablePercentChange: showComparison ? draft.tablePercentChange : undefined,
-    tableChangeRanking: ranking,
   } : undefined;
   return {
     isTableType, hasAxes, yTransform, isRolling, usesRateAxis, rollingWindow, rateXAxisKind, invalidRate,
-    needsYCol, showComparison, ranking, validLimit, reportFilters, saveable,
+    needsYCol, showComparison, reportFilters, saveable,
   };
 }
 
@@ -253,7 +243,7 @@ function ChartConfigEditor(props: ChartConfigModalProps | ReportChartConfigProps
 
   const {
     isTableType, hasAxes, yTransform, isRolling, usesRateAxis, rollingWindow, rateXAxisKind, invalidRate,
-    needsYCol, showComparison, ranking, validLimit, reportFilters, saveable,
+    needsYCol, showComparison, reportFilters, saveable,
   } = chartValidation(draft, allPaths, !!reportState);
   const isLegacyStacked = (draft.type as string) === 'area-stacked';
   const canStack = draft.type === 'bar' || draft.type === 'area' || isLegacyStacked;
@@ -319,16 +309,18 @@ function ChartConfigEditor(props: ChartConfigModalProps | ReportChartConfigProps
 
   const fields = (
     <div className="chart-config-body">
-      <div className="chart-config-field">
-        <label className="app-dialog-label" htmlFor={id + '-chart-title'}>Title</label>
-        <input
-          id={id + '-chart-title'}
-          className="app-dialog-input"
-          value={draft.title}
-          onChange={e => set('title', e.target.value)}
-          placeholder="Chart title"
-        />
-      </div>
+      {!inline && (
+        <div className="chart-config-field">
+          <label className="app-dialog-label" htmlFor={id + '-chart-title'}>Title</label>
+          <input
+            id={id + '-chart-title'}
+            className="app-dialog-input"
+            value={draft.title}
+            onChange={e => set('title', e.target.value)}
+            placeholder="Chart title"
+          />
+        </div>
+      )}
       <div className="chart-config-pair">
         <div className="chart-config-field">
           <label className="app-dialog-label" htmlFor={id + '-type'}>Type</label>
@@ -390,45 +382,9 @@ function ChartConfigEditor(props: ChartConfigModalProps | ReportChartConfigProps
                 Show % change
               </label>
               {draft.tablePercentChange && (
-                <>
-                  <p className="chart-config-hint">
-                    Compares each total with the previous one in ascending order of the first column dimension.
-                  </p>
-                  <div className="chart-config-pair">
-                    <div className="chart-config-field">
-                      <label className="app-dialog-label" htmlFor={id + '-change-ranking'}>Rank by last comparison</label>
-                      <Select
-                        inputId={id + '-change-ranking'}
-                        styles={dialogSelectStyles}
-                        isSearchable={false}
-                        value={TABLE_CHANGE_RANKING_OPTIONS.find(option => option.value === (draft.tableChangeRanking?.order ?? 'all'))}
-                        options={TABLE_CHANGE_RANKING_OPTIONS}
-                        onChange={option => setDraft(d => ({
-                          ...d,
-                          tableChangeRanking: !option || option.value === 'all'
-                            ? undefined
-                            : { order: option.value, limit: d.tableChangeRanking?.limit ?? 10 },
-                        }))}
-                      />
-                    </div>
-                    {ranking && (
-                      <div className="chart-config-field">
-                        <label className="app-dialog-label" htmlFor={id + '-change-limit'}>Row limit</label>
-                        <input
-                          id={id + '-change-limit'}
-                          className="app-dialog-input"
-                          type="number"
-                          min={1}
-                          step={1}
-                          required
-                          aria-invalid={!validLimit}
-                          value={Number.isNaN(ranking.limit) ? '' : ranking.limit}
-                          onChange={e => set('tableChangeRanking', { ...ranking, limit: e.target.valueAsNumber })}
-                        />
-                      </div>
-                    )}
-                  </div>
-                </>
+                <p className="chart-config-hint">
+                  Compares each group with the previous one in ascending order of the first column dimension.
+                </p>
               )}
             </div>
           )}
@@ -440,7 +396,7 @@ function ChartConfigEditor(props: ChartConfigModalProps | ReportChartConfigProps
               isSearchable={false}
               value={TOTAL_POSITION_OPTIONS.find(o => o.value === (draft.tableTotalPosition ?? 'end')) ?? null}
               options={TOTAL_POSITION_OPTIONS}
-              onChange={opt => set('tableTotalPosition', (opt?.value ?? 'end') as 'start' | 'end')}
+              onChange={opt => set('tableTotalPosition', opt?.value ?? 'end')}
             />
           </div>
         </section>
@@ -689,7 +645,6 @@ function ChartConfigEditor(props: ChartConfigModalProps | ReportChartConfigProps
   if (inline) {
     return (
       <div className="chart-config-inline">
-        {inline.renderPicker(chart => setDraft(chartDraft(chart)))}
         {!tableIds.length ? (
           <p className="chart-config-hint">Add a workbook table to create a chart.</p>
         ) : (!saveable || !tableIds.includes(draft.table)) && (

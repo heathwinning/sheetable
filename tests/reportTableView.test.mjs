@@ -37,6 +37,16 @@ test('filters combine across columns, support blanks and ignore deleted columns'
   assert.deepEqual(reportTableRows(rows, columns, { ...view, filters: { label: ['missing'] } }), []);
 });
 
+test('row limits apply after filtering and sorting without changing the source', () => {
+  const filtered = { ...view, filters: { label: ['Site 2', 'Site 10'] },
+    sort: { key: 'value', dir: 'desc' } };
+  assert.deepEqual(reportTableRows(rows, columns, filtered, 2), [rows[0], rows[2]]);
+  assert.deepEqual(reportTableRows(rows, columns, filtered, 1), [rows[0]]);
+  assert.deepEqual(reportTableRows(rows, columns, filtered, 10), [rows[0], rows[2], rows[1]]);
+  assert.deepEqual(reportTableRows(rows, columns, filtered), [rows[0], rows[2], rows[1]]);
+  assert.deepEqual(rows.map(r => r.value), [12, -2.1, 3, undefined]);
+});
+
 test('both report table kinds accept saved views and reject malformed settings', () => {
   for (const type of ['Table', 'Chart']) {
     const valid = view => isReportDefinition({ version: 1, data: { root: { props: {} },
@@ -45,5 +55,19 @@ test('both report table kinds accept saved views and reject malformed settings',
     assert.equal(valid({ ...view, filters: { label: ['Site 1'] } }), true);
     assert.equal(valid({ ...view, filters: { label: [null] } }), false);
     assert.equal(valid({ ...view, sort: { key: 'value', dir: 'invalid' } }), false);
+  }
+});
+
+test('table and chart definitions accept only positive safe integer row limits', () => {
+  for (const type of ['Table', 'Chart']) {
+    const valid = props => isReportDefinition({ version: 1, data: { root: { props: {} },
+      content: [{ type, props: { id: 'block', chart: '', table: 'Sales', ...props } }] } });
+    assert.equal(valid({}), true);
+    for (const rowLimit of [1, 20, Number.MAX_SAFE_INTEGER]) {
+      assert.equal(valid({ rowLimit }), true, `${type} should accept ${rowLimit}`);
+    }
+    for (const rowLimit of [0, -1, 1.5, '10', null, Number.MAX_SAFE_INTEGER + 1]) {
+      assert.equal(valid({ rowLimit }), false, `${type} should reject ${rowLimit}`);
+    }
   }
 });

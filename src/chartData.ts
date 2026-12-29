@@ -558,22 +558,6 @@ export function pivotPercentChange(previous: number | undefined, current: number
   return Number.isFinite(change) ? change : null;
 }
 
-// Limit the rows before expanding the full set of display columns. The pivot's
-// column aggregates still cover every row that passed the chart filters.
-export function rankPivotRows(pivot: PivotResult, ranking: ChartConfig['tableChangeRanking']) {
-  if (!ranking || !pivot.comparisons.size) return;
-  const [current, { previous }] = Array.from(pivot.comparisons).at(-1)!;
-  const ranked = [];
-  for (const keys of pivot.rowKeys) {
-    const prefix = keys.join('\0') + '\x01';
-    const change = pivotPercentChange(pivot.cells.get(prefix + previous), pivot.cells.get(prefix + current));
-    if (change === null) continue;
-    const score = ranking.order === 'magnitude' ? Math.abs(change) : ranking.order === 'lowest' ? -change : change;
-    ranked.push({ keys, score });
-  }
-  return ranked.sort((a, b) => b.score - a.score).slice(0, ranking.limit).map(row => row.keys);
-}
-
 export function buildPivotTable(
   rows: Row[],
   rowDims: string[],

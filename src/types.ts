@@ -136,12 +136,10 @@ export interface ChartConfig {
   yLabel?: string;
   tableRows?: string[];
   tableColumns?: string[];
-  /** Where the Total column appears in table charts. Defaults to 'end'. */
-  tableTotalPosition?: 'start' | 'end';
+  /** Where total and subtotal columns appear in table charts. Defaults to 'end'. */
+  tableTotalPosition?: 'start' | 'end' | 'none';
   /** Compare adjacent first-dimension column totals in ascending order. */
   tablePercentChange?: boolean;
-  /** Rank by the last comparison, before limiting the displayed rows. */
-  tableChangeRanking?: { order: 'magnitude' | 'highest' | 'lowest'; limit: number };
   tableSort?: { key: string; dir: 'asc' | 'desc' };
   /** @deprecated use tableRowDimSort for per-dimension control */
   rowOrder?: 'natural' | 'label-asc' | 'label-desc' | 'value-asc' | 'value-desc';

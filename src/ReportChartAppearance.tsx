@@ -48,7 +48,7 @@ export function ReportChartAppearance({ config, onChange }: {
         {config.tablePercentChange && !!config.tableColumns?.[0] && <ScaleSelect label="% change" value={percentScale}
           onChange={reportPercentScale => onChange({ ...config, reportPercentScale })} />}
         <p className="chart-config-hint">Table min to max uses the table’s value range. Zero-centred uses a symmetric scale with zero at the midpoint.</p>
-        {(valueScale !== 'off' || (config.tablePercentChange && !!config.tableColumns?.[0] && percentScale !== 'off')) &&
+        {config.tableTotalPosition !== 'none' && (valueScale !== 'off' || (config.tablePercentChange && !!config.tableColumns?.[0] && percentScale !== 'off')) &&
           <label className="chart-config-checkbox">
             <input type="checkbox" checked={totals}
               onChange={event => onChange({ ...config, reportScaleTotals: event.target.checked })} />

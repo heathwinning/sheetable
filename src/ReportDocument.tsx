@@ -1,4 +1,5 @@
 import { decodeReportChart, encodeReportChart } from '../shared/reportChart';
+import { useDialog } from './DialogProvider';
 import { ReportChartConfig } from './ChartConfigModal';
 import { defaultReportPalette } from '../shared/reportPalettes';
 import { ChartDirection, ChartPalette } from './reportChartTheme';
@@ -141,6 +142,61 @@ function newReportChart(state: Parameters<typeof newChart>[0]): ChartConfig {
   return { ...config, title: '', aggregate: config.yColumn ? 'sum' : 'count' };
 }
 
+function ChartHeadingField({ value, onChange }: { value: string; onChange: (title: string) => void }) {
+  const { state } = useReport();
+  const { showDialog } = useDialog();
+  const getPuck = useGetPuck();
+  const selected = useReportPuck(({ selectedItem }) => selectedItem);
+  if (selected?.type !== 'Chart') return null;
+  const { id, chart: key } = selected.props;
+  const charts = workbookCharts(state);
+  const local = decodeReportChart(key);
+  const current = local ?? linkedChart(charts, key)?.chart;
+  const heading = value || current?.title || '';
+
+  async function selectChart(option: string) {
+    const target = charts.find(chart => chart.value === option);
+    if (!target) return;
+    if (key || heading) {
+      const answer = await showDialog({
+        title: 'Replace report chart?',
+        message: `Replace ${heading ? `“${heading}”` : 'this chart'} with a copy of “${target.label}”? This replaces the heading and all chart settings, including filters and row limits. The workspace chart stays unchanged.`,
+        buttons: [
+          { label: 'Cancel', value: 'cancel', variant: 'secondary' },
+          { label: 'Replace chart', value: 'replace', variant: 'danger' },
+        ],
+      });
+      if (answer !== 'replace') return;
+    }
+    const { dispatch, getSelectorForId, selectedItem } = getPuck();
+    const selector = getSelectorForId(id);
+    if (!selector || selectedItem?.props.id !== id) return;
+    const chart = copyReportChart(target.chart);
+    dispatch({ type: 'replace', destinationIndex: selector.index, destinationZone: selector.zone,
+      data: { type: 'Chart', props: { id, title: chart.title, chart: encodeReportChart({ ...chart, title: '' }) } } });
+  }
+
+  return (
+    <div className="report-chart-settings">
+      {charts.length > 0 && (
+        <section className="report-chart-picker">
+          <FieldLabel label="Select workspace chart">
+            <select className="app-dialog-select" value="" onChange={event => void selectChart(event.currentTarget.value)}>
+              <option value="" disabled>Choose a chart…</option>
+              {charts.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
+          </FieldLabel>
+          <small>Use a copy in this report. Changes here won’t affect the original.</small>
+        </section>
+      )}
+      <FieldLabel label="Heading">
+        <AutoField field={{ type: 'text', label: 'Heading', placeholder: current?.title || 'Optional heading' }}
+          value={value} onChange={onChange} />
+      </FieldLabel>
+    </div>
+  );
+}
+
 function ChartField({ value = '', onChange }: { value: string; onChange: (value: string) => void }) {
   const { state } = useReport();
   const chartId = useReportPuck(({ selectedItem }) => selectedItem?.props.id);
@@ -163,18 +219,7 @@ function ChartField({ value = '', onChange }: { value: string; onChange: (value:
       <ChartPalette.Provider value={chartPalette ?? defaultReportPalette}>
         <ChartDirection.Provider value={chartDirection ?? 'normal'}>
           <ReportChartConfig key={JSON.stringify([chartId, unavailable, tableIds.length > 0])} config={current} value={value} onChange={onChange}
-            reportState={state} tableIds={tableIds} getColumnPaths={state.getColumnPaths}
-            renderPicker={copy => charts.length > 0 && (
-              <FieldLabel label="Copy a workbook chart">
-                <select className="app-dialog-select" value="" onChange={event => {
-                  const chart = charts.find(option => option.value === event.currentTarget.value)?.chart;
-                  if (chart) copy(copyReportChart(chart));
-                }}>
-                  <option value="">Choose a chart…</option>
-                  {charts.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                </select>
-              </FieldLabel>
-            )} />
+            reportState={state} tableIds={tableIds} getColumnPaths={state.getColumnPaths} />
         </ChartDirection.Provider>
       </ChartPalette.Provider>
     </div>
@@ -198,6 +243,30 @@ function numericColumn(column: ColumnDef) {
   return column.showInGrid !== false && ['integer', 'decimal', 'calculated'].includes(column.type);
 }
 
+function RowLimitField({ value, onChange }: { value?: number; onChange: (value?: number) => void }) {
+  const { state } = useReport();
+  const selected = useReportPuck(({ selectedItem }) => selectedItem);
+  if (selected?.type === 'Chart') {
+    const key = selected.props.chart;
+    const chart = decodeReportChart(key) ?? linkedChart(workbookCharts(state), key)?.chart;
+    if (chart?.type !== 'table') return null;
+  }
+  return (
+    <FieldLabel label="Row limit">
+      <input className="app-dialog-input" type="number" min={1} step={1} max={Number.MAX_SAFE_INTEGER}
+        placeholder="All rows" value={value ?? ''} onChange={({ currentTarget }) => {
+          if (currentTarget.validity.valid) onChange(currentTarget.value === '' ? undefined : currentTarget.valueAsNumber);
+        }} />
+      <small className="chart-config-hint">Applied after filtering and sorting. Clear to show all rows.</small>
+    </FieldLabel>
+  );
+}
+
+const rowLimitField: Field<number | undefined> = {
+  type: 'custom', label: 'Row limit',
+  render: ({ value, onChange }) => <RowLimitField value={value} onChange={onChange} />,
+};
+
 function ScaleColumnField({ value, onChange }: { value?: string; onChange: (value: string) => void }) {
   const { state } = useReport();
   const selected = useReportPuck(({ selectedItem }) => selectedItem);
@@ -213,14 +282,14 @@ function ScaleColumnField({ value, onChange }: { value?: string; onChange: (valu
   );
 }
 
-function ReportTableControls({ id, editing, view, children }: {
-  id: string; editing: boolean; view?: ReportTableView; children: ReactNode;
+function ReportTableControls({ id, editing, view, rowLimit, children }: {
+  id: string; editing: boolean; view?: ReportTableView; rowLimit?: number; children: ReactNode;
 }) {
-  if (!editing) return <TableContext.Provider value={{ view }}>{children}</TableContext.Provider>;
-  return <TableEditor id={id} view={view}>{children}</TableEditor>;
+  if (!editing) return <TableContext.Provider value={{ view, rowLimit }}>{children}</TableContext.Provider>;
+  return <TableEditor id={id} view={view} rowLimit={rowLimit}>{children}</TableEditor>;
 }
 
-function TableEditor({ id, view, children }: { id: string; view?: ReportTableView; children: ReactNode }) {
+function TableEditor({ id, view, rowLimit, children }: { id: string; view?: ReportTableView; rowLimit?: number; children: ReactNode }) {
   const getPuck = useGetPuck();
   function update(next: ReportTableView) {
     const { dispatch, getSelectorForId, getItemById } = getPuck();
@@ -230,7 +299,7 @@ function TableEditor({ id, view, children }: { id: string; view?: ReportTableVie
     dispatch({ type: 'replace', destinationIndex: selector.index, destinationZone: selector.zone,
       data: { ...item, props: { ...item.props, view: next } } });
   }
-  return <TableContext.Provider value={{ view, update, enableControls }}>{children}</TableContext.Provider>;
+  return <TableContext.Provider value={{ view, rowLimit, update, enableControls }}>{children}</TableContext.Provider>;
 }
 
 const enableControls = (element: HTMLElement | null) => registerOverlayPortal(element, { disableDrag: true });
@@ -239,7 +308,7 @@ function ReportTable({ table, title, valueScale = 'off', scaleColumn }: ReportBl
   const { state } = useReport();
   const result = useSheetRows(state, table ? [table] : []);
   const schema = state.getSchema(table);
-  const { view, update } = useTableView(table);
+  const { view, update, rowLimit } = useTableView(table);
   if (result.error) return <p data-report-data="error" role="alert">{result.error} <button type="button" onClick={result.retry}>Retry</button></p>;
   if (result.loading) return <p data-report-data="loading" role="status">Loading {table}…</p>;
   if (!schema) return <p className="report-placeholder">{table ? `Table “${table}” is unavailable.` : 'Choose a workbook table.'}</p>;
@@ -253,7 +322,7 @@ function ReportTable({ table, title, valueScale = 'off', scaleColumn }: ReportBl
       ? state.resolveCalculatedValue(table, row, column.name)
       : row[column.name]?.trim() ? Number(row[column.name]) : undefined : undefined,
   }));
-  const rows = reportTableRows(sourceRows, headers, view);
+  const rows = reportTableRows(sourceRows, headers, view, rowLimit);
   const fields = headers.filter(column => column.number && (!scaleColumn || column.key === scaleColumn));
   const numbers = valueScale === 'off' ? [] : rows.map(row =>
     Object.fromEntries(fields.map(column => [column.key, column.number?.(row)])));
@@ -481,12 +550,13 @@ const config: ReportConfig = {
       fields: {
         title: { type: 'text', label: 'Heading' },
         table: { type: 'custom', label: 'Workbook table', render: ({ value, onChange }) => <TableField value={value} onChange={onChange} /> },
+        rowLimit: rowLimitField,
         valueScale: { type: 'select', label: 'Colour scale', options: reportScaleOptions },
         scaleColumn: { type: 'custom', render: ({ value, onChange }) =>
           <ScaleColumnField value={value} onChange={onChange} /> },
       },
-      render: ({ id, puck, view, ...props }) =>
-        <ReportTableControls id={id} editing={puck.isEditing} view={view}>
+      render: ({ id, puck, view, rowLimit, ...props }) =>
+        <ReportTableControls id={id} editing={puck.isEditing} view={view} rowLimit={rowLimit}>
           <ReportTable {...props} />
         </ReportTableControls>,
     },
@@ -494,16 +564,23 @@ const config: ReportConfig = {
       label: 'Report chart',
       defaultProps: { title: '', chart: '' },
       resolveData: (data, { trigger, metadata }) => {
+        // Older report charts stored the heading inside the chart as well as on the block.
+        if (trigger === 'load') {
+          const saved = decodeReportChart(data.props.chart);
+          if (saved?.title) return { props: { ...data.props, title: data.props.title || saved.title,
+            chart: encodeReportChart({ ...saved, title: '' }) } };
+        }
         if (trigger !== 'insert' || data.props.chart) return data;
         const chart = newReportChart(metadata.workbook);
         return chart.xColumn ? { props: { ...data.props, chart: encodeReportChart(chart) } } : data;
       },
       fields: {
+        title: { type: 'custom', label: 'Heading', render: ({ value, onChange }) => <ChartHeadingField value={value} onChange={onChange} /> },
+        rowLimit: rowLimitField,
         chart: { type: 'custom', label: 'Report chart', render: ({ value, onChange }) => <ChartField value={value} onChange={onChange} /> },
-        title: { type: 'text', label: 'Override heading' },
       },
-      render: ({ id, puck, view, chart, title }) =>
-        <ReportTableControls id={id} editing={puck.isEditing} view={view}>
+      render: ({ id, puck, view, rowLimit, chart, title }) =>
+        <ReportTableControls id={id} editing={puck.isEditing} view={view} rowLimit={rowLimit}>
           <ChartBlock chart={chart} title={title} />
         </ReportTableControls>,
     },

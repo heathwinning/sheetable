@@ -20,8 +20,8 @@ export type ReportBlocks = {
   Text: { heading: string; body: string; layout: string };
   Image: { image: string; alt: string; caption: string; size: string; focus: string };
   Callout: { body: string };
-  Table: { view?: ReportTableView; title: string; table: string; valueScale?: ReportScale; scaleColumn?: string };
-  Chart: { view?: ReportTableView; title: string; chart: string };
+  Table: { rowLimit?: number; view?: ReportTableView; title: string; table: string; valueScale?: ReportScale; scaleColumn?: string };
+  Chart: { rowLimit?: number; view?: ReportTableView; title: string; chart: string };
   Grid: ReportGridProps;
   PageBreak: Record<never, never>;
 };
@@ -52,7 +52,8 @@ function isBlock(block: unknown, ids: Set<string>, count: { value: number }, nes
   ids.add(id);
   if (block.type === 'Table' && block.props.valueScale !== undefined && !isReportScale(block.props.valueScale)) return false;
   if (block.type === 'Table' || block.type === 'Chart') {
-    const { view, ...props } = block.props;
+    const { view, rowLimit, ...props } = block.props;
+    if (rowLimit !== undefined && (typeof rowLimit !== 'number' || !Number.isSafeInteger(rowLimit) || rowLimit < 1)) return false;
     if (view !== undefined) {
       if (!isRecord(view) || typeof view.source !== 'string' || !isRecord(view.filters)
         || !Object.values(view.filters).every(values => Array.isArray(values) && values.every(v => typeof v === 'string'))) return false;

@@ -10,7 +10,12 @@ export type ReportColumn<T> = {
 
 const order = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
-export function reportTableRows<T>(rows: T[], columns: ReportColumn<T>[], view?: ReportTableView) {
+export function reportTableRows<T>(rows: T[], columns: ReportColumn<T>[], view?: ReportTableView, rowLimit?: number) {
+  const ordered = applyTableView(rows, columns, view);
+  return rowLimit && rowLimit < ordered.length ? ordered.slice(0, rowLimit) : ordered;
+}
+
+function applyTableView<T>(rows: T[], columns: ReportColumn<T>[], view?: ReportTableView) {
   if (!view) return rows;
   let result = rows;
   for (const column of columns) {
@@ -34,6 +39,7 @@ export function reportTableRows<T>(rows: T[], columns: ReportColumn<T>[], view?:
 
 export const TableContext = createContext<{
   view?: ReportTableView;
+  rowLimit?: number;
   update?: (view: ReportTableView) => void;
   enableControls?: Ref<HTMLDivElement>;
 }>({});

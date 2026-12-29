@@ -12,7 +12,7 @@ const { isReportDefinition } = await server.ssrLoadModule('/shared/reportTypes.t
 const chart = {
   id: 'chart', title: 'Sales', type: 'table', table: 'Orders', xColumn: 'Date:year',
   yColumn: 'Amount', aggregate: 'sum', tableRows: ['Region'], tableColumns: ['Date:year'],
-  tablePercentChange: true, tableChangeRanking: { order: 'magnitude', limit: 5 },
+  tablePercentChange: true, tableTotalPosition: 'none',
   filters: [{ column: 'Region', type: 'multi' }], reportPalette: 'Prism',
   reportPercentScale: 'zero', reportFilters: { region: { values: ['East'] }, date: { from: '2024-01-01', through: '' } },
 };
@@ -31,10 +31,19 @@ test('legacy links and empty selections remain valid', () => {
   }
 });
 
+test('legacy ranking properties do not invalidate embedded charts', () => {
+  for (const tableChangeRanking of [{ order: 'magnitude', limit: 5 }, { order: 'unknown' }]) {
+    const encoded = encodeReportChart({ ...chart, tableChangeRanking });
+    assert.ok(decodeReportChart(encoded));
+    assert.ok(isReportDefinition(definition([block(encoded)])));
+  }
+});
+
 test('malformed embedded charts cannot reach chart rendering', () => {
   for (const value of ['{', '{}', '{"type":"line"}',
     JSON.stringify({ ...chart, filters: [null] }),
     JSON.stringify({ ...chart, tableRows: 'Region' }),
+    JSON.stringify({ ...chart, tableTotalPosition: 'unknown' }),
     JSON.stringify({ ...chart, reportPalette: 'unknown' }),
     JSON.stringify({ ...chart, reportFilters: { region: { values: [1] } } }),
     JSON.stringify({ ...chart, reportFilters: { region: { values: 'East', from: '', through: '' } } }),

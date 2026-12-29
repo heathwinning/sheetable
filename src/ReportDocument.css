@@ -425,7 +425,17 @@
   overflow-wrap: anywhere;
 }
 .report-chart-settings small { color: var(--color-text-muted); line-height: 1.45; }
-.report-chart-settings > label { margin-top: 6px; }
+.report-chart-picker {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 12px;
+  background: var(--puck-color-interactive-soft);
+  border: 1px solid var(--puck-color-border);
+  border-inline-start: 3px solid var(--puck-color-interactive);
+  border-radius: 6px;
+}
+.report-chart-picker select { min-width: 0; width: 100%; text-overflow: ellipsis; }
 
 .report-header-tools {
   display: flex;

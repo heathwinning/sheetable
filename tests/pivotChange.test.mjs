@@ -97,7 +97,7 @@ test('nested column dimensions retain Subtotal labels alongside percent change c
   assert.deepEqual(bodyRows(html), [['A', ...expected], ['Total', ...expected]]);
 });
 
-test('change ranking uses the last comparison, omits unavailable rows, and leaves footer totals unranked', () => {
+test('legacy change ranking leaves all rows in their configured order', () => {
   const rows = [
     { item: 'Small rise', year: '2022', amount: '1' },
     { item: 'Large rise', year: '2022', amount: '10' },
@@ -108,13 +108,11 @@ test('change ranking uses the last comparison, omits unavailable rows, and leave
   ];
   const html = render(rows, { tablePercentChange: true, tableChangeRanking: { order: 'highest', limit: 1 } });
   const values = bodyRows(html);
-  assert.equal(values.length, 2); // one ranked item plus the complete footer
-  assert.equal(values[0][0], 'Large rise');
-  assert.equal(values.at(-1)[0], 'Total (all)');
+  assert.deepEqual(values.map(row => row[0]), ['Small rise', 'Large rise', 'Fall', 'No baseline', 'Total']);
   assert.deepEqual(values.at(-1).slice(-3), ['150', formatPercent(2.75), '201']);
 });
 
-test('ranking supports lowest and magnitude order; percentage display defaults off and valueFormat stays independent', () => {
+test('percentage display defaults off and valueFormat stays independent', () => {
   const rows = [
     { item: 'Up', year: '2023', amount: '10' }, { item: 'Up', year: '2024', amount: '12' },
     { item: 'Down', year: '2023', amount: '10' }, { item: 'Down', year: '2024', amount: '5' },
@@ -122,10 +120,6 @@ test('ranking supports lowest and magnitude order; percentage display defaults o
   const plain = render(rows);
   assert.doesNotMatch(plain, /% change/);
   assert.doesNotMatch(plain, /%/);
-  const lowest = bodyRows(render(rows, { tablePercentChange: true, tableChangeRanking: { order: 'lowest', limit: 1 } }));
-  assert.equal(lowest[0][0], 'Down');
-  const magnitude = bodyRows(render(rows, { tablePercentChange: true, tableChangeRanking: { order: 'magnitude', limit: 1 } }));
-  assert.equal(magnitude[0][0], 'Down');
   const formatted = render(rows, { tablePercentChange: true, valueFormat: '{value:,.2f} kg' });
   assert.match(formatted, /12\.00 kg/);
   assert.match(formatted, /% change/);
@@ -142,4 +136,30 @@ test('date groups work with nested details and subtotals at the start', () => {
   const rows = bodyRows(html);
   assert.deepEqual(rows[0], ['A', '40', '40', '40', '0', formatPercent(-1), '0']);
   assert.deepEqual(rows[1], ['B', '5', '5', '5', '', '—', '']);
+});
+
+
+test('hidden totals leave nested data and percent changes visible', () => {
+  const html = render([
+    { item: 'A', year: '2023', region: 'East', amount: '10' },
+    { item: 'A', year: '2024', region: 'East', amount: '12' },
+    { item: 'A', year: '2023', region: 'West', amount: '20' },
+    { item: 'A', year: '2024', region: 'West', amount: '30' },
+  ], { tableColumns: ['year', 'region'], tablePercentChange: true, tableTotalPosition: 'none' });
+  assert.doesNotMatch(html, /Total|Subtotal|report-pivot-total/);
+  assert.match(html, /% change/);
+  assert.deepEqual(bodyRows(html), [['A', '10', '20', '12', '30', formatPercent(0.4)]]);
+});
+
+test('hidden totals preserve the values with one or no column dimensions', () => {
+  const rows = [
+    { item: 'A', year: '2023', amount: '10' },
+    { item: 'A', year: '2024', amount: '12' },
+  ];
+  const comparison = render(rows, { tablePercentChange: true, tableTotalPosition: 'none' });
+  assert.doesNotMatch(comparison, />Total<|report-pivot-total/);
+  assert.deepEqual(bodyRows(comparison), [['A', '10', '12', formatPercent(0.2)]]);
+  const noColumns = render(rows, { tableColumns: [], tableTotalPosition: 'none' });
+  assert.doesNotMatch(noColumns, /Total|report-pivot-total/);
+  assert.deepEqual(bodyRows(noColumns), [['A', '22']]);
 });
