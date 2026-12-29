@@ -1,0 +1,43 @@
+import { createContext, useContext, type Ref } from 'react';
+import type { ReportTableView } from '../shared/reportTypes';
+
+export type ReportColumn<T> = {
+  key: string;
+  label: string;
+  display: (row: T) => string;
+  number?: (row: T) => number | undefined;
+};
+
+const order = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
+export function reportTableRows<T>(rows: T[], columns: ReportColumn<T>[], view?: ReportTableView) {
+  if (!view) return rows;
+  let result = rows;
+  for (const column of columns) {
+    const values = view.filters[column.key];
+    if (!Array.isArray(values) || !values.length) continue;
+    const selected = new Set(values);
+    result = result.filter(row => selected.has(column.display(row)));
+  }
+  const sort = view.sort;
+  const column = sort && columns.find(c => c.key === sort.key);
+  if (!column || !sort) return result;
+  const direction = sort.dir === 'asc' ? 1 : -1;
+  return result.toSorted((a, b) => {
+    if (!column.number) return direction * order.compare(column.display(a), column.display(b));
+    const x = column.number(a), y = column.number(b);
+    if (x == null || !Number.isFinite(x)) return y == null || !Number.isFinite(y) ? 0 : 1;
+    if (y == null || !Number.isFinite(y)) return -1;
+    return direction * (x - y);
+  });
+}
+
+export const TableContext = createContext<{
+  view?: ReportTableView;
+  update?: (view: ReportTableView) => void;
+  enableControls?: Ref<HTMLDivElement>;
+}>({});
+export function useTableView(source: string) {
+  const { view, ...controls } = useContext(TableContext);
+  return { view: view?.source === source ? view : undefined, ...controls };
+}

@@ -10,13 +10,18 @@ export type SheetOrderEntry = { type: SheetType; name: string; hidden?: boolean 
 
 export type ReportSummary = { id: string; name: string };
 export type ReportRoot = { theme: string; accent: string; chartPalette?: ReportPalette; chartDirection?: ReportDirection; typography: string; spacing: string; footer: string };
+export type ReportTableView = {
+  source: string;
+  sort?: { key: string; dir: 'asc' | 'desc' };
+  filters: Record<string, string[]>;
+};
 export type ReportBlocks = {
   Cover: { title: string; subtitle: string; label: string; logo: string; image: string; alt: string; layout: string; focus: string };
   Text: { heading: string; body: string; layout: string };
   Image: { image: string; alt: string; caption: string; size: string; focus: string };
   Callout: { body: string };
-  Table: { title: string; table: string; valueScale?: ReportScale; scaleColumn?: string };
-  Chart: { title: string; chart: string };
+  Table: { view?: ReportTableView; title: string; table: string; valueScale?: ReportScale; scaleColumn?: string };
+  Chart: { view?: ReportTableView; title: string; chart: string };
   Grid: ReportGridProps;
   PageBreak: Record<never, never>;
 };
@@ -46,8 +51,17 @@ function isBlock(block: unknown, ids: Set<string>, count: { value: number }, nes
   if (typeof id !== 'string' || !id || id.length > 120 || ids.has(id)) return false;
   ids.add(id);
   if (block.type === 'Table' && block.props.valueScale !== undefined && !isReportScale(block.props.valueScale)) return false;
-  if (block.type === 'Chart') {
-    const { chart, ...otherProps } = block.props;
+  if (block.type === 'Table' || block.type === 'Chart') {
+    const { view, ...props } = block.props;
+    if (view !== undefined) {
+      if (!isRecord(view) || typeof view.source !== 'string' || !isRecord(view.filters)
+        || !Object.values(view.filters).every(values => Array.isArray(values) && values.every(v => typeof v === 'string'))) return false;
+      const sort = view.sort;
+      if (sort !== undefined && (!isRecord(sort) || typeof sort.key !== 'string'
+        || (sort.dir !== 'asc' && sort.dir !== 'desc'))) return false;
+    }
+    if (block.type === 'Table') return isReportProps(props);
+    const { chart, ...otherProps } = props;
     if (!isReportProps(otherProps) || typeof chart !== 'string') return false;
     return chart.startsWith('{') ? chart.length <= 250_000 && !!decodeReportChart(chart) : chart.length <= 20_000;
   }

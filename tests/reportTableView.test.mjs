@@ -1,0 +1,49 @@
+import { after, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'vite';
+
+const server = await createServer({
+  configFile: false, server: { middlewareMode: true, hmr: false, watch: null },
+  optimizeDeps: { noDiscovery: true }, appType: 'custom',
+});
+after(() => server.close());
+const { reportTableRows } = await server.ssrLoadModule('/src/reportTableView.ts');
+const { isReportDefinition } = await server.ssrLoadModule('/shared/reportTypes.ts');
+
+const columns = [
+  { key: 'label', display: row => row.label },
+  { key: 'value', display: row => String(row.value ?? ''), number: row => row.value },
+];
+const rows = [
+  { label: 'Site 10', value: 12 },
+  { label: 'Site 2', value: -2.1 },
+  { label: 'Site 2', value: 3 },
+  { label: 'Site 1' },
+];
+const view = { source: 'Sales', filters: {}, sort: { key: 'value', dir: 'asc' } };
+
+test('numeric sort is stable, leaves blanks last, and preserves workbook order', () => {
+  assert.deepEqual(reportTableRows(rows, columns, view).map(r => r.value), [-2.1, 3, 12, undefined]);
+  const descending = { ...view, sort: { key: 'value', dir: 'desc' } };
+  assert.deepEqual(reportTableRows(rows, columns, descending).map(r => r.value), [12, 3, -2.1, undefined]);
+  assert.deepEqual(rows.map(r => r.value), [12, -2.1, 3, undefined]);
+  assert.deepEqual(reportTableRows(rows, columns, { ...view, sort: { key: 'label', dir: 'asc' } }),
+    [rows[3], rows[1], rows[2], rows[0]]);
+});
+
+test('filters combine across columns, support blanks and ignore deleted columns', () => {
+  const filters = { label: ['Site 2', 'Site 1'], value: ['', '3'], removed: ['x'] };
+  assert.deepEqual(reportTableRows(rows, columns, { ...view, filters }), [rows[2], rows[3]]);
+  assert.deepEqual(reportTableRows(rows, columns, { ...view, filters: { label: ['missing'] } }), []);
+});
+
+test('both report table kinds accept saved views and reject malformed settings', () => {
+  for (const type of ['Table', 'Chart']) {
+    const valid = view => isReportDefinition({ version: 1, data: { root: { props: {} },
+      content: [{ type, props: { id: 'block', chart: '', table: 'Sales', view } }] } });
+    assert.equal(valid(undefined), true);
+    assert.equal(valid({ ...view, filters: { label: ['Site 1'] } }), true);
+    assert.equal(valid({ ...view, filters: { label: [null] } }), false);
+    assert.equal(valid({ ...view, sort: { key: 'value', dir: 'invalid' } }), false);
+  }
+});

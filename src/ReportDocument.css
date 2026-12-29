@@ -29,6 +29,41 @@
 
 .report-editor { flex: 1; min-height: 0; overflow: hidden; }
 .report-editor > div { height: 100%; }
+
+/* Puck's semantic tokens inherit into its editor controls and canvas chrome. */
+@media (prefers-color-scheme: dark) {
+  .report-editor,
+  :root:has([data-puck-entry] .report-paper) {
+    --puck-color-surface: var(--color-surface);
+    --puck-color-surface-muted: var(--color-bg);
+    --puck-color-surface-subtle: var(--color-surface-2);
+    --puck-color-surface-inverse: var(--color-text);
+    --puck-color-border: var(--color-border);
+    --puck-color-border-muted: var(--color-surface-2);
+    --puck-color-border-hover: var(--color-text-muted);
+    --puck-color-border-inverse: var(--color-text-muted);
+    --puck-color-text: var(--color-text);
+    --puck-color-text-secondary: var(--color-text);
+    --puck-color-text-muted: var(--color-text-muted);
+    --puck-color-text-subtle: var(--color-text-muted);
+    --puck-color-text-inverse: var(--color-bg);
+    --puck-color-interactive: var(--color-primary);
+    --puck-color-interactive-hover: var(--color-primary-hover);
+    --puck-color-interactive-active: var(--color-primary-hover);
+    --puck-color-interactive-subtle: var(--color-cell-selected);
+    --puck-color-interactive-soft: var(--color-cell-editing);
+    --puck-color-interactive-soft-hover: var(--color-cell-selected);
+    --puck-color-interactive-neutral-hover: var(--color-surface-2);
+    --puck-color-interactive-inverse-hover: var(--color-primary-hover);
+    --puck-color-interactive-inverse-active: var(--color-primary);
+    --puck-color-focus-ring: var(--color-primary);
+    --puck-color-selection-bg: color-mix(in srgb, var(--color-primary) 20%, transparent);
+    --puck-color-selection-border: var(--color-primary);
+    --puck-color-line-placeholder: var(--color-primary);
+    --puck-color-bg-disabled: var(--color-surface-2);
+    --puck-color-text-disabled: var(--color-text-muted);
+  }
+}
 .report-preview {
   flex: 1;
   overflow: auto;
@@ -391,3 +426,22 @@
 }
 .report-chart-settings small { color: var(--color-text-muted); line-height: 1.45; }
 .report-chart-settings > label { margin-top: 6px; }
+
+.report-header-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+}
+.report-header-tools button {
+  cursor: pointer;
+  border-radius: 4px;
+  padding: 3px;
+  min-width: 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.report-header-tools button:first-child { flex: 1 1 min-content; }
+.report-header-tools button:hover { background: var(--color-border); }
+.report-header-tools button[aria-pressed="true"] { background: var(--report-ink); color: var(--report-paper); }
+.report-column-filter { width: min(340px, 94vw); margin: auto; max-height: 90dvh; overflow: auto; }

@@ -2064,3 +2064,19 @@ body {
   background: var(--color-cell-selected);
 }
 .rbc-row-content-scroll-container { background: var(--color-surface); }
+
+.chart-config-inline {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+.chart-config-inline .chart-config-body {
+  overflow: visible;
+  padding: 0;
+}
+.chart-config-inline .chart-config-pair { grid-template-columns: minmax(0, 1fr); }
+.chart-config-inline .chart-config-dimension { grid-template-columns: minmax(0, 1fr) auto; }
+.chart-config-inline .chart-config-dimension-column { grid-column: 1 / -1; }
+.chart-config-inline .app-dialog-input { margin: 0; min-width: 0; }
+.chart-config-inline .format-field-controls { grid-template-columns: minmax(0, 1fr); }

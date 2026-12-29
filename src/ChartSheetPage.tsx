@@ -24,6 +24,8 @@ import { applyChartValueFormat } from './chartFormat';
 import { buildPivotTable, buildPlotData, pivotPercentChange, rankPivotRows, dimSortKey, getChartRollingWindow, getChartYTransform, getReportColorIndices, type ChartDatum } from './chartData';
 import { newChart } from './newChart';
 import { ChartConfigModal } from './ChartConfigModal';
+import { ReportHeader } from './ReportTableControls';
+import { reportTableRows, useTableView, type ReportColumn } from './reportTableView';
 import { ChartFilterControl } from './ChartFilterControl';
 import { applyChartFilters, getChartFilters, getChartFilterValues, getInitialChartFilterValues } from './chartFilters';
 import type { ChartFilter, ChartFilterValues } from './chartFilters';
@@ -269,27 +271,40 @@ function ReportPivotTable({ config, colDefs, rowData, totalRow }: {
   rowData: Record<string, unknown>[];
   totalRow: Record<string, unknown>;
 }) {
-  const headers: { label?: string; colSpan: number; group: boolean }[][] = [];
-  const columns: { field: string; numeric: boolean }[] = [];
+  const source = JSON.stringify([config.id, config.table, config.tableRows, config.tableColumns]);
+  const { view } = useTableView(source);
+  type Column = ReportColumn<Record<string, unknown>>;
+  const headers: { label?: string; colSpan: number; column?: Column }[][] = [];
+  const columns: (Column & { field: string; numeric: boolean })[] = [];
 
-  function addHeader(column: ColDef | ColGroupDef, depth: number): number {
+  function addHeader(column: ColDef | ColGroupDef, depth: number, path: string[] = []): number {
     const row = headers[depth] ?? (headers[depth] = []);
     if ('children' in column) {
-      const colSpan = column.children.reduce((count, child) => count + addHeader(child, depth + 1), 0);
-      row.push({ label: column.headerName, colSpan, group: true });
+      const colSpan = column.children.reduce((count, child) => count + addHeader(child, depth + 1, [...path, column.headerName ?? '']), 0);
+      row.push({ label: column.headerName, colSpan });
       return colSpan;
     }
     if (!column.field) return 0;
-    columns.push({ field: column.field, numeric: column.type === 'numericColumn' });
-    row.push({ label: column.headerName, colSpan: 1, group: false });
+    const field = column.field;
+    const label = column.headerName ?? '';
+    const numeric = column.type === 'numericColumn';
+    const header: Column = {
+      key: JSON.stringify([numeric ? field.replace(/_\d+$/, '') : field, ...path, label]), label,
+      display: row => field.startsWith('_change_') ? formatChange(row[field])
+        : typeof row[field] === 'number' ? formatValue(row[field], config) : String(row[field] ?? ''),
+      number: numeric ? row => typeof row[field] === 'number' ? row[field] : undefined : undefined,
+    };
+    columns.push({ ...header, field, numeric });
+    row.push({ colSpan: 1, column: header });
     return 1;
   }
 
   colDefs.forEach(column => addHeader(column, 0));
   const isTotalField = (field: string) => field === '_total' || field.startsWith('_subtotal_');
   const includeTotals = config.reportScaleTotals ?? false;
-  const rows = [...rowData, totalRow];
-  const scaleRows = includeTotals ? rows : rowData;
+  const visible = reportTableRows(rowData, columns, view);
+  const rows = [...visible, visible.length === rowData.length ? totalRow : { ...totalRow, _dim_0: 'Total (all)' }];
+  const scaleRows = includeTotals ? rows : visible;
   const fields = columns.filter(({ field, numeric }) => numeric && (includeTotals || !isTotalField(field)))
     .map(column => column.field);
   const valueScale = getTableScale(scaleRows, fields.filter(field => !field.startsWith('_change_')),
@@ -302,26 +317,24 @@ function ReportPivotTable({ config, colDefs, rowData, totalRow }: {
       <thead>
         {headers.map((row, depth) => (
           <tr key={depth}>
-            {row.map(({ label, colSpan, group }, index) => (
-              <th key={index} colSpan={colSpan} rowSpan={group ? 1 : headers.length - depth}
-                scope={group ? undefined : 'col'}>{label}</th>
-            ))}
+            {row.map(({ label, colSpan, column }, index) => column
+              ? <ReportHeader key={column.key} column={column} rows={rowData} source={source} rowSpan={headers.length - depth} />
+              : <th key={index} colSpan={colSpan}>{label}</th>)}
           </tr>
         ))}
       </thead>
       <tbody>
         {rows.map((row, index) => (
-          <tr key={index} className={row === totalRow ? 'report-pivot-total' : undefined}>
-            {columns.map(({ field, numeric }) => {
+          <tr key={index} className={index === visible.length ? 'report-pivot-total' : undefined}>
+            {columns.map(({ field, numeric, display }) => {
               const value = row[field];
               if (!numeric && field === '_dim_0') return <th key={field} scope="row">{String(value ?? '')}</th>;
               const isPercent = field.startsWith('_change_');
-              const cellStyle = numeric && (includeTotals || (row !== totalRow && !isTotalField(field)))
+              const cellStyle = numeric && (includeTotals || (index !== visible.length && !isTotalField(field)))
                 ? (isPercent ? percentScale(value) : valueScale(value)) : undefined;
               return <td key={field} className={numeric ? 'report-pivot-value' : undefined}
                 style={cellStyle}>
-                {isPercent ? formatChange(value)
-                  : typeof value === 'number' ? formatValue(value, config) : String(value ?? '')}
+                {display(row)}
               </td>;
             })}
           </tr>

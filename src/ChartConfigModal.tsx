@@ -1,5 +1,6 @@
 import { useCallback, useId, useRef, useState } from 'react';
-import type { FC } from 'react';
+import type { FC, ReactNode } from 'react';
+import { encodeReportChart } from '../shared/reportChart';
 import Select from './Select';
 import FormatField from './FormatField';
 import { dimSortKey, formatChartRateSpan, getChartRollingWindow, getChartYTransform, getRateXAxisKind, hasChartAxes } from './chartData';
@@ -164,64 +165,126 @@ function ReportFilterValuesEditor({ state, config, columns, onChange }: {
   );
 }
 
-export const ChartConfigModal: FC<{
+type ChartConfigFieldsProps = {
   config: ChartConfig;
-  isNew: boolean;
   tableIds: string[];
   getColumnPaths: (tableId: string) => { path: string; label: string; type?: string }[];
-  reportState?: UseAppStateReturn;
+};
+
+type ChartConfigModalProps = ChartConfigFieldsProps & {
+  isNew: boolean;
   onSave: (config: ChartConfig) => void;
   onClose: () => void;
-}> = ({ config, isNew, tableIds, getColumnPaths, reportState, onSave, onClose }) => {
+};
+
+type ReportChartConfigProps = ChartConfigFieldsProps & {
+  reportState: UseAppStateReturn;
+  value: string;
+  onChange: (value: string) => void;
+  renderPicker: (copy: (config: ChartConfig) => void) => ReactNode;
+};
+
+function chartDraft(config: ChartConfig): ChartConfig {
+  return { ...config, filters: getSavedChartFilters(config), filterColumn: undefined };
+}
+
+function chartValidation(draft: ChartConfig, paths: ReturnType<ChartConfigFieldsProps['getColumnPaths']>, report: boolean) {
+  const isTableType = draft.type === 'table';
+  const hasAxes = hasChartAxes(draft.type);
+  const yTransform = hasAxes ? getChartYTransform(draft) : 'value';
+  const isRolling = yTransform === 'rolling';
+  const usesRateAxis = yTransform === 'rate' || isRolling;
+  const rollingWindow = getChartRollingWindow(draft);
+  const rateXAxisKind = hasAxes ? getRateXAxisKind(draft.xColumn, paths, draft.groupBy) : undefined;
+  const invalidRate = usesRateAxis && !rateXAxisKind;
+  const needsYCol = (isRolling && draft.yTransform !== 'rate')
+    || (draft.aggregate !== 'count' && (draft.aggregate !== 'none' || usesRateAxis));
+  const showComparison = isTableType && !!draft.tableColumns?.[0];
+  const ranking = showComparison && draft.tablePercentChange ? draft.tableChangeRanking : undefined;
+  const validLimit = !ranking || (Number.isSafeInteger(ranking.limit) && ranking.limit > 0);
+  const reportFilters = report ? getChartFilters(draft, paths) : [];
+  const validReportRanges = reportFilters.every(filter => {
+    const value = draft.reportFilters?.[filter.key];
+    return filter.type !== 'range' || !value || 'values' in value || !!chartRangeBounds(value, filter.kind);
+  });
+  const completeFilters = !report || (draft.filters ?? []).every(filter => !!filter.column);
+  const canSave = validLimit && validReportRanges && completeFilters && (isTableType
+    ? !!draft.tableRows?.length && draft.tableRows.every(Boolean) && (draft.tableColumns ?? []).every(Boolean)
+    : !!draft.xColumn) && (!needsYCol || !!draft.yColumn) && !invalidRate && (!isRolling || !!rollingWindow);
+  const saveable = canSave ? {
+    ...draft,
+    tablePercentChange: showComparison ? draft.tablePercentChange : undefined,
+    tableChangeRanking: ranking,
+  } : undefined;
+  return {
+    isTableType, hasAxes, yTransform, isRolling, usesRateAxis, rollingWindow, rateXAxisKind, invalidRate,
+    needsYCol, showComparison, ranking, validLimit, reportFilters, saveable,
+  };
+}
+
+export function ChartConfigModal(props: ChartConfigModalProps) {
+  return <ChartConfigEditor {...props} />;
+}
+
+export function ReportChartConfig(props: ReportChartConfigProps) {
+  return <ChartConfigEditor {...props} />;
+}
+
+function ChartConfigEditor(props: ChartConfigModalProps | ReportChartConfigProps) {
+  const { config, tableIds, getColumnPaths } = props;
+  const inline = 'reportState' in props ? props : undefined;
+  const modal = 'onSave' in props ? props : undefined;
+  const reportState = inline?.reportState;
   const id = useId();
-  const [draft, setDraft] = useState<ChartConfig>(() => ({
-    ...config,
-    filters: getSavedChartFilters(config),
-    filterColumn: undefined,
-  }));
+  const source = inline?.value;
+  const [edit, setEdit] = useState<{ source?: string; published?: string; draft: ChartConfig }>(
+    () => ({ source, draft: chartDraft(config) }),
+  );
+  let draft = edit.draft;
+  if (source !== edit.source) {
+    if (source !== edit.published) draft = chartDraft(config);
+    setEdit({ source, draft });
+  }
   const [configuringRate, setConfiguringRate] = useState<ChartRateMode>();
   const [awaitingRateX, setAwaitingRateX] = useState<ChartRateMode>();
   const xColumnRef = useRef<HTMLDivElement>(null);
   const allPaths = getColumnPaths(draft.table);
   const valuePaths = allPaths.filter(path => path.type !== 'reference' && path.type !== 'image' && path.type !== 'bool');
 
-  const isTableType = draft.type === 'table';
-  const hasAxes = hasChartAxes(draft.type);
+  const {
+    isTableType, hasAxes, yTransform, isRolling, usesRateAxis, rollingWindow, rateXAxisKind, invalidRate,
+    needsYCol, showComparison, ranking, validLimit, reportFilters, saveable,
+  } = chartValidation(draft, allPaths, !!reportState);
   const isLegacyStacked = (draft.type as string) === 'area-stacked';
   const canStack = draft.type === 'bar' || draft.type === 'area' || isLegacyStacked;
   const canGroup = canStack || draft.type === 'line';
-  const yTransform = hasAxes ? getChartYTransform(draft) : 'value';
   const isRate = yTransform === 'rate';
-  const isRolling = yTransform === 'rolling';
-  const usesRateAxis = isRate || isRolling;
   const legacyRolling = isRolling && draft.yTransform === 'rate';
-  const rollingWindow = getChartRollingWindow(draft);
   const aggregateOption = isRolling ? ROLLING_OPTION : isRate ? RATE_OPTION
     : yTransform === 'cumulative'
       ? CUMULATIVE_OPTIONS.find(option => option.aggregate === draft.aggregate)
         ?? { aggregate: draft.aggregate, transform: 'cumulative' as const, label: 'Legacy cumulative aggregation' }
       : AGGREGATE_OPTIONS.find(option => option.aggregate === draft.aggregate);
-  const rateXAxisKind = hasAxes ? getRateXAxisKind(draft.xColumn, allPaths, draft.groupBy) : undefined;
-  const invalidRate = usesRateAxis && !rateXAxisKind;
   const rateAggregateLabel = draft.rateSource === 'cumulative-sum' ? 'Cumulative sum'
     : RATE_AGGREGATE_OPTIONS.find(option => option.value === draft.aggregate)?.label;
-  const needsYCol = (isRolling && !legacyRolling)
-    || (draft.aggregate !== 'count' && (draft.aggregate !== 'none' || usesRateAxis));
   const showValueFormat = usesRateAxis || draft.aggregate === 'count' || (needsYCol && !!draft.yColumn);
   const valueFormat = chartFormatForEditing(draft);
   const xColumnLabel = hasAxes ? 'X column' : 'Slice column';
   const yColumnLabel = hasAxes ? 'Y column' : 'Value column';
-  const showComparison = isTableType && !!draft.tableColumns?.[0];
-  const ranking = showComparison && draft.tablePercentChange ? draft.tableChangeRanking : undefined;
-  const validLimit = !ranking || (Number.isSafeInteger(ranking.limit) && ranking.limit > 0);
-  const reportFilters = reportState ? getChartFilters(draft, allPaths) : [];
-  const validReportRanges = reportFilters.every(filter => {
-    const value = draft.reportFilters?.[filter.key];
-    return filter.type !== 'range' || !value || 'values' in value || !!chartRangeBounds(value, filter.kind);
-  });
-  const canSave = validLimit && validReportRanges && (isTableType
-    ? !!draft.tableRows?.length && draft.tableRows.every(Boolean) && (draft.tableColumns ?? []).every(Boolean)
-    : !!draft.xColumn) && (!needsYCol || !!draft.yColumn) && !invalidRate && (!isRolling || !!rollingWindow);
+
+  const setDraft = (update: ChartConfig | ((previous: ChartConfig) => ChartConfig)) => {
+    const next = typeof update === 'function' ? update(draft) : update;
+    if (inline && tableIds.includes(next.table)) {
+      const { saveable } = chartValidation(next, getColumnPaths(next.table), true);
+      if (saveable) {
+        const published = encodeReportChart(saveable);
+        setEdit({ source, draft: next, published });
+        if (published !== source) inline.onChange(published);
+        return;
+      }
+    }
+    setEdit(previous => ({ ...previous, draft: next }));
+  };
 
   const set = <K extends keyof ChartConfig>(key: K, val: ChartConfig[K]) =>
     setDraft(d => ({ ...d, [key]: val }));
@@ -254,392 +317,407 @@ export const ChartConfigModal: FC<{
     }
   };
 
-  return (
-    <div
-      className="app-dialog-overlay chart-config-overlay"
-      onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}
-    >
-      <div className="app-dialog chart-config-dialog" role="dialog" aria-modal="true" aria-labelledby={id + '-title'}>
-        <header className="chart-config-header">
-          <h2 id={id + '-title'} className="app-dialog-title">{isNew ? 'Add Chart' : 'Edit Chart'}</h2>
-          <button type="button" onClick={onClose} className="app-dialog-close" aria-label="Close">×</button>
-        </header>
-        <div className="chart-config-body">
-          <div className="chart-config-field">
-            <label className="app-dialog-label" htmlFor={id + '-chart-title'}>Title</label>
-            <input
-              id={id + '-chart-title'}
-              className="app-dialog-input"
-              value={draft.title}
-              onChange={e => set('title', e.target.value)}
-              placeholder="Chart title"
+  const fields = (
+    <div className="chart-config-body">
+      <div className="chart-config-field">
+        <label className="app-dialog-label" htmlFor={id + '-chart-title'}>Title</label>
+        <input
+          id={id + '-chart-title'}
+          className="app-dialog-input"
+          value={draft.title}
+          onChange={e => set('title', e.target.value)}
+          placeholder="Chart title"
+        />
+      </div>
+      <div className="chart-config-pair">
+        <div className="chart-config-field">
+          <label className="app-dialog-label" htmlFor={id + '-type'}>Type</label>
+          <Select
+            inputId={id + '-type'}
+            styles={dialogSelectStyles}
+            isSearchable={false}
+            value={CHART_TYPE_OPTIONS.find(o => o.value === (isLegacyStacked ? 'area' : draft.type)) ?? null}
+            options={CHART_TYPE_OPTIONS}
+            onChange={opt => {
+              const type = (opt?.value ?? 'bar') as ChartType;
+              if (!(isLegacyStacked && type === 'area')) set('type', type);
+            }}
+          />
+        </div>
+        <div className="chart-config-field">
+          <label className="app-dialog-label" htmlFor={id + '-table'}>Table</label>
+          <Select
+            inputId={id + '-table'}
+            styles={dialogSelectStyles}
+            isSearchable={false}
+            value={draft.table ? { value: draft.table, label: draft.table } : null}
+            options={tableIds.map(table => ({ value: table, label: table }))}
+            onChange={opt => setDraft(d => ({ ...d, table: opt?.value ?? '', xColumn: '', yColumn: '', groupBy: undefined, tableRows: [], tableColumns: [], tableRowDimSort: [], tableColDimSort: [], filters: [], filterColumn: undefined, reportFilters: undefined }))}
+          />
+        </div>
+      </div>
+      {isTableType ? (
+        <section className="chart-config-section" aria-labelledby={id + '-dimensions'}>
+          <h3 id={id + '-dimensions'}>Dimensions</h3>
+          <div className="chart-config-field" role="group" aria-labelledby={id + '-row-dimensions'}>
+            <div className="app-dialog-label" id={id + '-row-dimensions'}>Rows</div>
+            <DimConfigGrid
+              dims={draft.tableRows ?? []}
+              sorts={draft.tableRowDimSort ?? []}
+              colPaths={allPaths}
+              onChange={(dims, sorts) => setDraft(d => ({ ...d, tableRows: dims, tableRowDimSort: sorts }))}
             />
           </div>
-          <div className="chart-config-pair">
+          <div className="chart-config-field" role="group" aria-labelledby={id + '-column-dimensions'}>
+            <div className="app-dialog-label" id={id + '-column-dimensions'}>
+              Columns <span className="chart-config-optional">(optional)</span>
+            </div>
+            <DimConfigGrid
+              dims={draft.tableColumns ?? []}
+              sorts={draft.tableColDimSort ?? []}
+              colPaths={allPaths}
+              onChange={(dims, sorts) => setDraft(d => ({ ...d, tableColumns: dims, tableColDimSort: sorts }))}
+            />
+          </div>
+          {showComparison && (
             <div className="chart-config-field">
-              <label className="app-dialog-label" htmlFor={id + '-type'}>Type</label>
-              <Select
-                inputId={id + '-type'}
-                styles={dialogSelectStyles}
-                isSearchable={false}
-                value={CHART_TYPE_OPTIONS.find(o => o.value === (isLegacyStacked ? 'area' : draft.type)) ?? null}
-                options={CHART_TYPE_OPTIONS}
-                onChange={opt => {
-                  const type = (opt?.value ?? 'bar') as ChartType;
-                  if (!(isLegacyStacked && type === 'area')) set('type', type);
+              <label className="chart-config-checkbox">
+                <input
+                  type="checkbox"
+                  checked={draft.tablePercentChange ?? false}
+                  onChange={e => set('tablePercentChange', e.target.checked)}
+                />
+                Show % change
+              </label>
+              {draft.tablePercentChange && (
+                <>
+                  <p className="chart-config-hint">
+                    Compares each total with the previous one in ascending order of the first column dimension.
+                  </p>
+                  <div className="chart-config-pair">
+                    <div className="chart-config-field">
+                      <label className="app-dialog-label" htmlFor={id + '-change-ranking'}>Rank by last comparison</label>
+                      <Select
+                        inputId={id + '-change-ranking'}
+                        styles={dialogSelectStyles}
+                        isSearchable={false}
+                        value={TABLE_CHANGE_RANKING_OPTIONS.find(option => option.value === (draft.tableChangeRanking?.order ?? 'all'))}
+                        options={TABLE_CHANGE_RANKING_OPTIONS}
+                        onChange={option => setDraft(d => ({
+                          ...d,
+                          tableChangeRanking: !option || option.value === 'all'
+                            ? undefined
+                            : { order: option.value, limit: d.tableChangeRanking?.limit ?? 10 },
+                        }))}
+                      />
+                    </div>
+                    {ranking && (
+                      <div className="chart-config-field">
+                        <label className="app-dialog-label" htmlFor={id + '-change-limit'}>Row limit</label>
+                        <input
+                          id={id + '-change-limit'}
+                          className="app-dialog-input"
+                          type="number"
+                          min={1}
+                          step={1}
+                          required
+                          aria-invalid={!validLimit}
+                          value={Number.isNaN(ranking.limit) ? '' : ranking.limit}
+                          onChange={e => set('tableChangeRanking', { ...ranking, limit: e.target.valueAsNumber })}
+                        />
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+          <div className="chart-config-field">
+            <label className="app-dialog-label" htmlFor={id + '-total-position'}>Total &amp; subtotal position</label>
+            <Select
+              inputId={id + '-total-position'}
+              styles={dialogSelectStyles}
+              isSearchable={false}
+              value={TOTAL_POSITION_OPTIONS.find(o => o.value === (draft.tableTotalPosition ?? 'end')) ?? null}
+              options={TOTAL_POSITION_OPTIONS}
+              onChange={opt => set('tableTotalPosition', (opt?.value ?? 'end') as 'start' | 'end')}
+            />
+          </div>
+        </section>
+      ) : (
+        <section className="chart-config-section" aria-labelledby={id + '-horizontal'}>
+          <h3 id={id + '-horizontal'}>{hasAxes ? 'X axis' : 'Slices'}</h3>
+          <div className="chart-config-pair">
+            <div className="chart-config-field" ref={xColumnRef}>
+              <div className="app-dialog-label">{xColumnLabel}</div>
+              <ColumnExpressionSelect
+                columns={allPaths}
+                value={draft.xColumn}
+                label={xColumnLabel}
+                onChange={expression => {
+                  set('xColumn', expression);
+                  continueRateConfig(expression, draft.groupBy);
                 }}
               />
             </div>
-            <div className="chart-config-field">
-              <label className="app-dialog-label" htmlFor={id + '-table'}>Table</label>
-              <Select
-                inputId={id + '-table'}
-                styles={dialogSelectStyles}
-                isSearchable={false}
-                value={draft.table ? { value: draft.table, label: draft.table } : null}
-                options={tableIds.map(table => ({ value: table, label: table }))}
-                onChange={opt => setDraft(d => ({ ...d, table: opt?.value ?? '', xColumn: '', yColumn: '', groupBy: undefined, tableRows: [], tableColumns: [], tableRowDimSort: [], tableColDimSort: [], filters: [], filterColumn: undefined, reportFilters: undefined }))}
-              />
-            </div>
-          </div>
-          {isTableType ? (
-            <section className="chart-config-section" aria-labelledby={id + '-dimensions'}>
-              <h3 id={id + '-dimensions'}>Dimensions</h3>
-              <div className="chart-config-field" role="group" aria-labelledby={id + '-row-dimensions'}>
-                <div className="app-dialog-label" id={id + '-row-dimensions'}>Rows</div>
-                <DimConfigGrid
-                  dims={draft.tableRows ?? []}
-                  sorts={draft.tableRowDimSort ?? []}
-                  colPaths={allPaths}
-                  onChange={(dims, sorts) => setDraft(d => ({ ...d, tableRows: dims, tableRowDimSort: sorts }))}
-                />
-              </div>
-              <div className="chart-config-field" role="group" aria-labelledby={id + '-column-dimensions'}>
-                <div className="app-dialog-label" id={id + '-column-dimensions'}>
-                  Columns <span className="chart-config-optional">(optional)</span>
-                </div>
-                <DimConfigGrid
-                  dims={draft.tableColumns ?? []}
-                  sorts={draft.tableColDimSort ?? []}
-                  colPaths={allPaths}
-                  onChange={(dims, sorts) => setDraft(d => ({ ...d, tableColumns: dims, tableColDimSort: sorts }))}
-                />
-              </div>
-              {showComparison && (
-                <div className="chart-config-field">
-                  <label className="chart-config-checkbox">
-                    <input
-                      type="checkbox"
-                      checked={draft.tablePercentChange ?? false}
-                      onChange={e => set('tablePercentChange', e.target.checked)}
-                    />
-                    Show % change
-                  </label>
-                  {draft.tablePercentChange && (
-                    <>
-                      <p className="chart-config-hint">
-                        Compares each total with the previous one in ascending order of the first column dimension.
-                      </p>
-                      <div className="chart-config-pair">
-                        <div className="chart-config-field">
-                          <label className="app-dialog-label" htmlFor={id + '-change-ranking'}>Rank by last comparison</label>
-                          <Select
-                            inputId={id + '-change-ranking'}
-                            styles={dialogSelectStyles}
-                            isSearchable={false}
-                            value={TABLE_CHANGE_RANKING_OPTIONS.find(option => option.value === (draft.tableChangeRanking?.order ?? 'all'))}
-                            options={TABLE_CHANGE_RANKING_OPTIONS}
-                            onChange={option => setDraft(d => ({
-                              ...d,
-                              tableChangeRanking: !option || option.value === 'all'
-                                ? undefined
-                                : { order: option.value, limit: d.tableChangeRanking?.limit ?? 10 },
-                            }))}
-                          />
-                        </div>
-                        {ranking && (
-                          <div className="chart-config-field">
-                            <label className="app-dialog-label" htmlFor={id + '-change-limit'}>Row limit</label>
-                            <input
-                              id={id + '-change-limit'}
-                              className="app-dialog-input"
-                              type="number"
-                              min={1}
-                              step={1}
-                              required
-                              aria-invalid={!validLimit}
-                              value={Number.isNaN(ranking.limit) ? '' : ranking.limit}
-                              onChange={e => set('tableChangeRanking', { ...ranking, limit: e.target.valueAsNumber })}
-                            />
-                          </div>
-                        )}
-                      </div>
-                    </>
-                  )}
-                </div>
-              )}
-              <div className="chart-config-field">
-                <label className="app-dialog-label" htmlFor={id + '-total-position'}>Total &amp; subtotal position</label>
-                <Select
-                  inputId={id + '-total-position'}
-                  styles={dialogSelectStyles}
-                  isSearchable={false}
-                  value={TOTAL_POSITION_OPTIONS.find(o => o.value === (draft.tableTotalPosition ?? 'end')) ?? null}
-                  options={TOTAL_POSITION_OPTIONS}
-                  onChange={opt => set('tableTotalPosition', (opt?.value ?? 'end') as 'start' | 'end')}
-                />
-              </div>
-            </section>
-          ) : (
-            <section className="chart-config-section" aria-labelledby={id + '-horizontal'}>
-              <h3 id={id + '-horizontal'}>{hasAxes ? 'X axis' : 'Slices'}</h3>
-              <div className="chart-config-pair">
-                <div className="chart-config-field" ref={xColumnRef}>
-                  <div className="app-dialog-label">{xColumnLabel}</div>
-                  <ColumnExpressionSelect
-                    columns={allPaths}
-                    value={draft.xColumn}
-                    label={xColumnLabel}
-                    onChange={expression => {
-                      set('xColumn', expression);
-                      continueRateConfig(expression, draft.groupBy);
-                    }}
-                  />
-                </div>
-                {hasAxes && (
-                  <div className="chart-config-field">
-                    <label className="app-dialog-label" htmlFor={id + '-x-label'}>X axis label <span className="chart-config-optional">(optional)</span></label>
-                    <input id={id + '-x-label'} className="app-dialog-input" value={draft.xLabel ?? ''} onChange={e => set('xLabel', e.target.value || undefined)} />
-                  </div>
-                )}
-              </div>
-            </section>
-          )}
-          <section className="chart-config-section" aria-labelledby={id + '-vertical'}>
-            <h3 id={id + '-vertical'}>{hasAxes ? 'Y axis' : 'Values'}</h3>
-            <div className="chart-config-pair">
-              <div className="chart-config-field">
-                <label className="app-dialog-label" htmlFor={id + '-aggregate'}>Aggregate</label>
-                <Select
-                  inputId={id + '-aggregate'}
-                  aria-errormessage={invalidRate ? id + '-aggregate-hint' : undefined}
-                  aria-invalid={invalidRate}
-                  styles={{
-                    ...dialogSelectStyles,
-                    singleValue: base => ({ ...dialogSelectStyles.singleValue(base), whiteSpace: 'normal' }),
-                  }}
-                  isSearchable={false}
-                  value={aggregateOption ?? null}
-                  options={hasAxes ? AGGREGATE_GROUPS : AGGREGATE_OPTIONS}
-                  hideSelectedOptions={false}
-                  getOptionValue={option => 'aggregate' in option ? `${option.transform}:${option.aggregate}` : option.transform}
-                  formatOptionLabel={(option, { context }) => !('aggregate' in option) && context === 'menu'
-                    ? <>{option.label} <span className="chart-config-hint">· Configure…</span></>
-                    : option.label}
-                  onChange={option => {
-                    if (!option) return;
-                    setAwaitingRateX(undefined);
-                    if (!('aggregate' in option)) {
-                      setConfiguringRate(option.transform);
-                      return;
-                    }
-                    setDraft(d => ({
-                      ...d,
-                      aggregate: option.aggregate,
-                      ...(hasAxes && {
-                        yTransform: option.transform === 'value' ? undefined : option.transform,
-                        cumulativeY: undefined,
-                      }),
-                    }));
-                  }}
-                />
-              </div>
-              {needsYCol && (
-                <div className="chart-config-field">
-                  <div className="app-dialog-label">{yColumnLabel}</div>
-                  <ColumnExpressionSelect
-                    columns={valuePaths}
-                    value={draft.yColumn}
-                    label={yColumnLabel}
-                    allowTransformations={false}
-                    onChange={expression => set('yColumn', expression)}
-                  />
-                </div>
-              )}
-            </div>
-            {hasAxes && (invalidRate || awaitingRateX) && (
-              <p className="chart-config-hint" id={id + '-aggregate-hint'}>
-                Choose a numeric X column or set a date column to Raw value, Year, or Year-Month.
-                Week of year, Day of year, and Month and day also work when grouped by Year of the same date column.
-              </p>
-            )}
-            {yTransform === 'cumulative' && (
-              <p className="chart-config-hint">Adds each plotted value to its series’ running total in X axis order.</p>
-            )}
-            {usesRateAxis && rateXAxisKind && (
-              <p className="chart-config-hint">
-                {isRolling && !legacyRolling ? 'Total' : rateAggregateLabel} per {formatChartRateSpan(rateXAxisKind, draft.rateXStep)}
-                {isRolling && rollingWindow && ` · Window of ${formatChartRateSpan(rateXAxisKind, rollingWindow)}`}
-                {isRolling && rollingWindow?.weighting === 'recent' && ' · Recent values weighted more'}
-                {isRolling && rollingWindow?.weighting === 'centered' && ' · Centered'}
-              </p>
-            )}
             {hasAxes && (
               <div className="chart-config-field">
-                <label className="app-dialog-label" htmlFor={id + '-y-label'}>Y axis label <span className="chart-config-optional">(optional)</span></label>
-                <input id={id + '-y-label'} className="app-dialog-input" value={draft.yLabel ?? ''} onChange={e => set('yLabel', e.target.value || undefined)} />
+                <label className="app-dialog-label" htmlFor={id + '-x-label'}>X axis label <span className="chart-config-optional">(optional)</span></label>
+                <input id={id + '-x-label'} className="app-dialog-input" value={draft.xLabel ?? ''} onChange={e => set('xLabel', e.target.value || undefined)} />
               </div>
             )}
-            {showValueFormat && (
+          </div>
+        </section>
+      )}
+      <section className="chart-config-section" aria-labelledby={id + '-vertical'}>
+        <h3 id={id + '-vertical'}>{hasAxes ? 'Y axis' : 'Values'}</h3>
+        <div className="chart-config-pair">
+          <div className="chart-config-field">
+            <label className="app-dialog-label" htmlFor={id + '-aggregate'}>Aggregate</label>
+            <Select
+              inputId={id + '-aggregate'}
+              aria-errormessage={invalidRate ? id + '-aggregate-hint' : undefined}
+              aria-invalid={invalidRate}
+              styles={{
+                ...dialogSelectStyles,
+                singleValue: base => ({ ...dialogSelectStyles.singleValue(base), whiteSpace: 'normal' }),
+              }}
+              isSearchable={false}
+              value={aggregateOption ?? null}
+              options={hasAxes ? AGGREGATE_GROUPS : AGGREGATE_OPTIONS}
+              hideSelectedOptions={false}
+              getOptionValue={option => 'aggregate' in option ? `${option.transform}:${option.aggregate}` : option.transform}
+              formatOptionLabel={(option, { context }) => !('aggregate' in option) && context === 'menu'
+                ? <>{option.label} <span className="chart-config-hint">· Configure…</span></>
+                : option.label}
+              onChange={option => {
+                if (!option) return;
+                setAwaitingRateX(undefined);
+                if (!('aggregate' in option)) {
+                  setConfiguringRate(option.transform);
+                  return;
+                }
+                setDraft(d => ({
+                  ...d,
+                  aggregate: option.aggregate,
+                  ...(hasAxes && {
+                    yTransform: option.transform === 'value' ? undefined : option.transform,
+                    cumulativeY: undefined,
+                  }),
+                }));
+              }}
+            />
+          </div>
+          {needsYCol && (
+            <div className="chart-config-field">
+              <div className="app-dialog-label">{yColumnLabel}</div>
+              <ColumnExpressionSelect
+                columns={valuePaths}
+                value={draft.yColumn}
+                label={yColumnLabel}
+                allowTransformations={false}
+                onChange={expression => set('yColumn', expression)}
+              />
+            </div>
+          )}
+        </div>
+        {hasAxes && (invalidRate || awaitingRateX) && (
+          <p className="chart-config-hint" id={id + '-aggregate-hint'}>
+            Choose a numeric X column or set a date column to Raw value, Year, or Year-Month.
+            Week of year, Day of year, and Month and day also work when grouped by Year of the same date column.
+          </p>
+        )}
+        {yTransform === 'cumulative' && (
+          <p className="chart-config-hint">Adds each plotted value to its series’ running total in X axis order.</p>
+        )}
+        {usesRateAxis && rateXAxisKind && (
+          <p className="chart-config-hint">
+            {isRolling && !legacyRolling ? 'Total' : rateAggregateLabel} per {formatChartRateSpan(rateXAxisKind, draft.rateXStep)}
+            {isRolling && rollingWindow && ` · Window of ${formatChartRateSpan(rateXAxisKind, rollingWindow)}`}
+            {isRolling && rollingWindow?.weighting === 'recent' && ' · Recent values weighted more'}
+            {isRolling && rollingWindow?.weighting === 'centered' && ' · Centered'}
+          </p>
+        )}
+        {hasAxes && (
+          <div className="chart-config-field">
+            <label className="app-dialog-label" htmlFor={id + '-y-label'}>Y axis label <span className="chart-config-optional">(optional)</span></label>
+            <input id={id + '-y-label'} className="app-dialog-input" value={draft.yLabel ?? ''} onChange={e => set('yLabel', e.target.value || undefined)} />
+          </div>
+        )}
+        {showValueFormat && (
+          <div className="chart-config-field">
+            <FormatField
+              label="Value display format"
+              value={valueFormat}
+              options={getColumnFormatPresets('decimal')}
+              onChange={value => setDraft(d => ({ ...d, valueCalc: undefined, valueFormat: value || undefined }))}
+              placeholder="e.g. {value/1000:.2f} kg"
+              preview={previewChartValueFormat(valueFormat)}
+            />
+            <p className="chart-config-hint">Use <code>{'{value/1000:.2f} kg'}</code> to divide by 1,000 and show two decimal places, or <code>{'{value*2}'}</code> to double the displayed value.</p>
+          </div>
+        )}
+      </section>
+      {canGroup && (
+        <section className="chart-config-section" aria-labelledby={id + '-series'}>
+          <h3 id={id + '-series'}>Series</h3>
+          <div className="chart-config-field">
+            <div className="app-dialog-label">Group by <span className="chart-config-optional">(optional)</span></div>
+            <ColumnExpressionSelect
+              columns={allPaths}
+              value={draft.groupBy ?? ''}
+              label="Group by"
+              placeholder="None"
+              onChange={expression => {
+                const groupBy = expression || undefined;
+                set('groupBy', groupBy);
+                continueRateConfig(draft.xColumn, groupBy);
+              }}
+            />
+          </div>
+          {canStack && (
+            <label className="chart-config-checkbox">
+              <input
+                type="checkbox"
+                checked={!!draft.stacked || isLegacyStacked}
+                onChange={e => {
+                  const stacked = e.target.checked || undefined;
+                  if (isLegacyStacked) {
+                    setDraft(d => ({ ...d, type: 'area', stacked }));
+                  } else {
+                    set('stacked', stacked);
+                  }
+                }}
+              />
+              Stacked
+            </label>
+          )}
+        </section>
+      )}
+      {reportState && <ReportChartAppearance config={draft} onChange={setDraft} />}
+      <section className="chart-config-section" aria-labelledby={id + '-filters'}>
+        <div className="chart-config-filters-header">
+          <h3 id={id + '-filters'}>{reportState ? 'Fixed data filters' : 'Filters'} <span className="chart-config-optional">(optional)</span></h3>
+          <button
+            type="button"
+            className="btn-secondary btn-sm"
+            onClick={() => setDraft(d => ({ ...d, filters: [...(d.filters ?? []), { column: '' }] }))}
+          >+ Add filter</button>
+        </div>
+        {reportState && <p className="chart-config-hint">Choose a column to select its values or range. These filters apply to input rows before aggregation and are fixed for report viewers.</p>}
+        {(draft.filters ?? []).map((f, i) => (
+          <div key={i} className="chart-config-filter">
+            <div className="chart-config-pair">
               <div className="chart-config-field">
-                <FormatField
-                  label="Value display format"
-                  value={valueFormat}
-                  options={getColumnFormatPresets('decimal')}
-                  onChange={value => setDraft(d => ({ ...d, valueCalc: undefined, valueFormat: value || undefined }))}
-                  placeholder="e.g. {value/1000:.2f} kg"
-                  preview={previewChartValueFormat(valueFormat)}
-                />
-                <p className="chart-config-hint">Use <code>{'{value/1000:.2f} kg'}</code> to divide by 1,000 and show two decimal places, or <code>{'{value*2}'}</code> to double the displayed value.</p>
-              </div>
-            )}
-          </section>
-          {canGroup && (
-            <section className="chart-config-section" aria-labelledby={id + '-series'}>
-              <h3 id={id + '-series'}>Series</h3>
-              <div className="chart-config-field">
-                <div className="app-dialog-label">Group by <span className="chart-config-optional">(optional)</span></div>
+                <div className="app-dialog-label">Column</div>
                 <ColumnExpressionSelect
                   columns={allPaths}
-                  value={draft.groupBy ?? ''}
-                  label="Group by"
-                  placeholder="None"
-                  onChange={expression => {
-                    const groupBy = expression || undefined;
-                    set('groupBy', groupBy);
-                    continueRateConfig(draft.xColumn, groupBy);
-                  }}
+                  value={f.column}
+                  label={'Filter column ' + (i + 1)}
+                  onChange={column => changeFilter(i, { column })}
                 />
               </div>
-              {canStack && (
-                <label className="chart-config-checkbox">
-                  <input
-                    type="checkbox"
-                    checked={!!draft.stacked || isLegacyStacked}
-                    onChange={e => {
-                      const stacked = e.target.checked || undefined;
-                      if (isLegacyStacked) {
-                        setDraft(d => ({ ...d, type: 'area', stacked }));
-                      } else {
-                        set('stacked', stacked);
-                      }
-                    }}
-                  />
-                  Stacked
-                </label>
-              )}
-            </section>
-          )}
-          {reportState && <ReportChartAppearance config={draft} onChange={setDraft} />}
-          <section className="chart-config-section" aria-labelledby={id + '-filters'}>
-            <div className="chart-config-filters-header">
-              <h3 id={id + '-filters'}>{reportState ? 'Fixed data filters' : 'Filters'} <span className="chart-config-optional">(optional)</span></h3>
-              <button
-                type="button"
-                className="btn-secondary btn-sm"
-                onClick={() => setDraft(d => ({ ...d, filters: [...(d.filters ?? []), { column: '' }] }))}
-              >+ Add filter</button>
-            </div>
-            {reportState && <p className="chart-config-hint">Choose a column to select its values or range. These filters apply to input rows before aggregation and are fixed for report viewers.</p>}
-            {(draft.filters ?? []).map((f, i) => (
-              <div key={i} className="chart-config-filter">
-                <div className="chart-config-pair">
-                  <div className="chart-config-field">
-                    <div className="app-dialog-label">Column</div>
-                    <ColumnExpressionSelect
-                      columns={allPaths}
-                      value={f.column}
-                      label={'Filter column ' + (i + 1)}
-                      onChange={column => changeFilter(i, { column })}
-                    />
-                  </div>
-                  <div className="chart-config-field">
-                    <label className="app-dialog-label" htmlFor={id + '-filter-type-' + i}>Filter type</label>
-                    <Select
-                      inputId={id + '-filter-type-' + i}
-                      aria-label={'Filter type ' + (i + 1)}
-                      styles={dialogSelectStyles}
-                      isSearchable={false}
-                      tabSelectsValue={false}
-                      options={FILTER_TYPE_OPTIONS}
-                      isOptionDisabled={option => option.value === 'range' && !getChartRangeKind(f.column, allPaths)}
-                      value={FILTER_TYPE_OPTIONS.find(option => option.value ===
-                        (f.type === 'range' && !getChartRangeKind(f.column, allPaths) ? 'multi' : f.type ?? 'multi'))}
-                      onChange={option => { if (option) changeFilter(i, { type: option.value }); }}
-                    />
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="app-dialog-close"
-                  aria-label={'Remove filter ' + (i + 1)}
-                  onClick={() => setDraft(d => pruneReportFilters({ ...d, filters: (d.filters ?? []).filter((_, j) => j !== i) }))}
-                >×</button>
+              <div className="chart-config-field">
+                <label className="app-dialog-label" htmlFor={id + '-filter-type-' + i}>Filter type</label>
+                <Select
+                  inputId={id + '-filter-type-' + i}
+                  aria-label={'Filter type ' + (i + 1)}
+                  styles={dialogSelectStyles}
+                  isSearchable={false}
+                  tabSelectsValue={false}
+                  options={FILTER_TYPE_OPTIONS}
+                  isOptionDisabled={option => option.value === 'range' && !getChartRangeKind(f.column, allPaths)}
+                  value={FILTER_TYPE_OPTIONS.find(option => option.value ===
+                    (f.type === 'range' && !getChartRangeKind(f.column, allPaths) ? 'multi' : f.type ?? 'multi'))}
+                  onChange={option => { if (option) changeFilter(i, { type: option.value }); }}
+                />
               </div>
-            ))}
-            {reportState && reportFilters.length > 0 && (
-              <ReportFilterValuesEditor
-                state={reportState}
-                config={draft}
-                columns={allPaths}
-                onChange={reportFilters => setDraft(d => ({ ...d, reportFilters }))}
-              />
-            )}
-          </section>
-        </div>
+            </div>
+            <button
+              type="button"
+              className="app-dialog-close"
+              aria-label={'Remove filter ' + (i + 1)}
+              onClick={() => setDraft(d => pruneReportFilters({ ...d, filters: (d.filters ?? []).filter((_, j) => j !== i) }))}
+            >×</button>
+          </div>
+        ))}
+        {reportState && reportFilters.length > 0 && (
+          <ReportFilterValuesEditor
+            state={reportState}
+            config={draft}
+            columns={allPaths}
+            onChange={reportFilters => setDraft(d => ({ ...d, reportFilters }))}
+          />
+        )}
+      </section>
+    </div>
+  );
+  const rateDialog = (
+    configuringRate && (
+      <ChartRateConfig
+        mode={configuringRate}
+        legacyWindow={legacyRolling && !rollingWindow?.weighting}
+        aggregate={draft.aggregate}
+        aggregateOptions={RATE_AGGREGATE_OPTIONS}
+        rollingWindow={configuringRate === 'rolling' ? rollingWindow : undefined}
+        rateSource={isRate || legacyRolling ? draft.rateSource
+          : yTransform === 'cumulative' && draft.aggregate === 'sum' ? 'cumulative-sum' : undefined}
+        rateXAxisKind={rateXAxisKind}
+        onClose={closeRateConfig}
+        onChooseXColumn={chooseXColumn}
+        onApply={settings => {
+          setDraft(d => {
+            if (settings.mode === 'rate') {
+              return {
+                ...d, aggregate: settings.aggregate, yTransform: 'rate', rateSource: settings.source,
+                rateSmoothing: undefined, rollingWindow: undefined, medianWindow: undefined, cumulativeY: undefined,
+              };
+            }
+            if (legacyRolling && !rollingWindow?.weighting && !settings.window.weighting) {
+              return { ...d, rateSmoothing: settings.window };
+            }
+            return {
+              ...d, aggregate: 'sum', yTransform: 'rolling', rollingWindow: settings.window,
+              rateSmoothing: undefined, rateSource: undefined, medianWindow: undefined, cumulativeY: undefined,
+            };
+          });
+          closeRateConfig();
+        }}
+      />
+    )
+  );
+  if (inline) {
+    return (
+      <div className="chart-config-inline">
+        {inline.renderPicker(chart => setDraft(chartDraft(chart)))}
+        {!tableIds.length ? (
+          <p className="chart-config-hint">Add a workbook table to create a chart.</p>
+        ) : (!saveable || !tableIds.includes(draft.table)) && (
+          <p className="chart-config-hint" role="status">Complete the chart settings to update the report.</p>
+        )}
+        {fields}
+        {rateDialog}
+      </div>
+    );
+  }
+  if (!modal) return null;
+  return (
+    <div className="app-dialog-overlay chart-config-overlay"
+      onMouseDown={event => { if (event.target === event.currentTarget) modal.onClose(); }}>
+      <div className="app-dialog chart-config-dialog" role="dialog" aria-modal="true" aria-labelledby={id + '-title'}>
+        <header className="chart-config-header">
+          <h2 id={id + '-title'} className="app-dialog-title">{modal.isNew ? 'Add Chart' : 'Edit Chart'}</h2>
+          <button type="button" onClick={modal.onClose} className="app-dialog-close" aria-label="Close">×</button>
+        </header>
+        {fields}
         <footer className="chart-config-footer">
-          <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
-          <button type="button" className="btn-primary" onClick={() => onSave({
-            ...draft,
-            tablePercentChange: showComparison ? draft.tablePercentChange : undefined,
-            tableChangeRanking: ranking,
-          })} disabled={!canSave}>
-            {isNew ? 'Add Chart' : 'Save'}
+          <button type="button" className="btn-secondary" onClick={modal.onClose}>Cancel</button>
+          <button type="button" className="btn-primary" onClick={() => { if (saveable) modal.onSave(saveable); }} disabled={!saveable}>
+            {modal.isNew ? 'Add Chart' : 'Save'}
           </button>
         </footer>
       </div>
-      {configuringRate && (
-        <ChartRateConfig
-          mode={configuringRate}
-          legacyWindow={legacyRolling && !rollingWindow?.weighting}
-          aggregate={draft.aggregate}
-          aggregateOptions={RATE_AGGREGATE_OPTIONS}
-          rollingWindow={configuringRate === 'rolling' ? rollingWindow : undefined}
-          rateSource={isRate || legacyRolling ? draft.rateSource
-            : yTransform === 'cumulative' && draft.aggregate === 'sum' ? 'cumulative-sum' : undefined}
-          rateXAxisKind={rateXAxisKind}
-          onClose={closeRateConfig}
-          onChooseXColumn={chooseXColumn}
-          onApply={settings => {
-            setDraft(d => {
-              if (settings.mode === 'rate') {
-                return {
-                  ...d, aggregate: settings.aggregate, yTransform: 'rate', rateSource: settings.source,
-                  rateSmoothing: undefined, rollingWindow: undefined, medianWindow: undefined, cumulativeY: undefined,
-                };
-              }
-              if (legacyRolling && !rollingWindow?.weighting && !settings.window.weighting) {
-                return { ...d, rateSmoothing: settings.window };
-              }
-              return {
-                ...d, aggregate: 'sum', yTransform: 'rolling', rollingWindow: settings.window,
-                rateSmoothing: undefined, rateSource: undefined, medianWindow: undefined, cumulativeY: undefined,
-              };
-            });
-            closeRateConfig();
-          }}
-        />
-      )}
+      {rateDialog}
     </div>
   );
-};
+}
