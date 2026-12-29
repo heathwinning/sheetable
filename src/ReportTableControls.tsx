@@ -1,17 +1,91 @@
 import { useId, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { ReportTableView } from '../shared/reportTypes';
+import type { ReportColumnFormat, ReportTableView } from '../shared/reportTypes';
+import { tableSchemes } from './reportChartColors';
 import { useTableView, type ReportColumn } from './reportTableView';
 import Select from 'react-select';
 import { dialogSelectStyles } from './selectStyles';
 
 const option = (value: string) => ({ value, label: value || '(Blank)' });
 
+function gradient(low: string, high: string) {
+  return { backgroundImage: `linear-gradient(to right, ${low}, #fff, ${high})` };
+}
+
+function ColumnFormatDialog<T>({ column, onApply, onClose }: {
+  column: ReportColumn<T>; onApply: (format: ReportColumnFormat) => void; onClose: () => void;
+}) {
+  const title = useId();
+  const initial = column.format;
+  const [type, setType] = useState(initial?.type === 'scale' && !column.number ? 'off' : initial?.type ?? 'off');
+  const [colors, setColors] = useState(initial?.type === 'scale'
+    ? { low: initial.low, high: initial.high } : tableSchemes[0]);
+  const [color, setColor] = useState(initial?.type === 'fill' ? initial.color : '#dbeafe');
+  const [includeTotal, setIncludeTotal] = useState(initial?.type !== 'off' && !!initial?.includeTotal);
+  const total = column.hasTotal ? { includeTotal } : {};
+
+  return createPortal(
+    <dialog ref={dialog => { if (dialog && !dialog.open) dialog.showModal(); }}
+      className="app-dialog report-column-format" aria-labelledby={title} onClose={onClose}>
+      <h2 id={title} className="app-dialog-title">Format {column.description ?? column.label}</h2>
+      <form onSubmit={event => {
+        event.preventDefault();
+        onApply(type === 'scale' ? { type, low: colors.low, high: colors.high, ...total }
+          : type === 'fill' ? { type, color, ...total } : { type });
+        event.currentTarget.closest('dialog')?.close();
+      }}>
+        <label className="app-dialog-field">
+          <span className="app-dialog-label">Formatting</span>
+          <select className="app-dialog-select" autoFocus value={type}
+            onChange={event => setType(event.target.value as ReportColumnFormat['type'])}>
+            <option value="off">Off</option>
+            {column.number && <option value="scale">Gradient</option>}
+            <option value="fill">Solid fill</option>
+          </select>
+        </label>
+        {type === 'scale' && <>
+          <fieldset className="report-format-presets">
+            <legend className="app-dialog-label">Gradient presets</legend>
+            {tableSchemes.map(scheme => <button key={scheme.label} type="button" title={scheme.label}
+              aria-label={scheme.label} aria-pressed={colors.low === scheme.low && colors.high === scheme.high}
+              style={gradient(scheme.low, scheme.high)} onClick={() => setColors(scheme)} />)}
+          </fieldset>
+          <div className="report-format-gradient">
+            <div className="report-format-preview" style={gradient(colors.low, colors.high)} aria-hidden />
+            <div className="report-format-stops">
+              <label>Low <input type="color" value={colors.low}
+                onChange={event => setColors({ ...colors, low: event.target.value })} /></label>
+              <span>Zero</span>
+              <label>High <input type="color" value={colors.high}
+                onChange={event => setColors({ ...colors, high: event.target.value })} /></label>
+            </div>
+            <button type="button" className="btn-secondary btn-sm"
+              onClick={() => setColors({ low: colors.high, high: colors.low })}>Swap colours</button>
+          </div>
+        </>}
+        {type === 'fill' && <label className="app-dialog-field">
+          <span className="app-dialog-label">Fill colour</span>
+          <input type="color" value={color} onChange={event => setColor(event.target.value)} />
+        </label>}
+        {column.hasTotal && type !== 'off' && <label className="report-format-total">
+          <input type="checkbox" checked={includeTotal} onChange={event => setIncludeTotal(event.target.checked)} />
+          Include footer total
+        </label>}
+        <div className="app-dialog-actions">
+          <button type="button" className="btn-secondary btn-sm"
+            onClick={event => event.currentTarget.closest('dialog')?.close()}>Cancel</button>
+          <button type="submit" className="btn-primary btn-sm">Apply</button>
+        </div>
+      </form>
+    </dialog>, document.body);
+}
+
 export function ReportHeader<T>({ column, rows, source, rowSpan }: {
   column: ReportColumn<T>; rows: T[]; source: string; rowSpan?: number;
 }) {
   const { view, update, enableControls } = useTableView(source);
   const [open, setOpen] = useState(false);
+  const [formatOpen, setFormatOpen] = useState(false);
   const id = useId();
   const { key, label } = column;
   const dir = view?.sort?.key === key ? view.sort.dir : undefined;
@@ -20,7 +94,7 @@ export function ReportHeader<T>({ column, rows, source, rowSpan }: {
   const sort: ReportTableView['sort'] = dir === 'desc' ? undefined : { key, dir: dir ? 'desc' : 'asc' };
   return <th scope="col" rowSpan={rowSpan} aria-sort={dir && (dir === 'asc' ? 'ascending' : 'descending')}>
     {!update ? label : <div className="report-header-tools" ref={enableControls}>
-      <button type="button" aria-label={`Sort by ${label}`} onClick={() => update({ source, filters, sort })}>
+      <button type="button" aria-label={`Sort by ${label}`} onClick={() => update({ ...view, source, filters, sort })}>
         {label} <span aria-hidden>{dir === 'asc' ? '↑' : dir === 'desc' ? '↓' : '↕'}</span>
       </button>
       <button type="button" aria-label={`Filter ${label}`} aria-pressed={!!values.length} aria-haspopup="dialog"
@@ -29,6 +103,15 @@ export function ReportHeader<T>({ column, rows, source, rowSpan }: {
           <path d="M1 2h14L9.5 8v5l-3 1V8Z" />
         </svg>
       </button>
+      <button type="button" title={`Format ${column.description ?? label}`} aria-label={`Format ${column.description ?? label}`} aria-haspopup="dialog"
+        aria-pressed={!!column.format && column.format.type !== 'off'} onClick={() => setFormatOpen(true)}>
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden>
+          <path d="M8 1.5a6.5 6.5 0 0 0 0 13h1a1.4 1.4 0 0 0 1-2.4 1.2 1.2 0 0 1 .9-2h1.5a2 2 0 0 0 2-2A6.5 6.5 0 0 0 8 1.5Z" />
+          <path d="M4.5 6h.1m3-2h.1m3.3 1.5h.1M4 9h.1" strokeLinecap="round" />
+        </svg>
+      </button>
+      {formatOpen && <ColumnFormatDialog column={column} onClose={() => setFormatOpen(false)}
+        onApply={format => update({ ...view, source, filters, formats: { ...view?.formats, [key]: format } })} />}
       {open && createPortal(
         <dialog ref={dialog => { if (dialog && !dialog.open) dialog.showModal(); }}
           className="app-dialog report-column-filter" aria-labelledby={id} onClose={() => setOpen(false)}>
@@ -41,7 +124,7 @@ export function ReportHeader<T>({ column, rows, source, rowSpan }: {
             onChange={selection => {
               const next = { ...filters, [key]: selection.map(item => item.value) };
               if (!selection.length) delete next[key];
-              update({ source, filters: next, sort: view?.sort });
+              update({ ...view, source, filters: next });
             }} />
           <form method="dialog" className="app-dialog-actions">
             <button className="btn-primary btn-sm">Done</button>

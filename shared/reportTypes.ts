@@ -10,7 +10,12 @@ export type SheetOrderEntry = { type: SheetType; name: string; hidden?: boolean 
 
 export type ReportSummary = { id: string; name: string };
 export type ReportRoot = { theme: string; accent: string; chartPalette?: ReportPalette; chartDirection?: ReportDirection; typography: string; spacing: string; footer: string };
+export type ReportColumnFormat =
+  | { type: 'off' }
+  | { type: 'scale'; low: string; high: string; includeTotal?: boolean }
+  | { type: 'fill'; color: string; includeTotal?: boolean };
 export type ReportTableView = {
+  formats?: Record<string, ReportColumnFormat>;
   source: string;
   sort?: { key: string; dir: 'asc' | 'desc' };
   filters: Record<string, string[]>;
@@ -37,6 +42,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+function isColumnFormat(value: unknown): value is ReportColumnFormat {
+  if (!isRecord(value) || (value.includeTotal !== undefined && typeof value.includeTotal !== 'boolean')) return false;
+  const color = (input: unknown) => typeof input === 'string' && /^#[0-9a-f]{6}$/i.test(input);
+  return value.type === 'off' || (value.type === 'fill' && color(value.color))
+    || (value.type === 'scale' && color(value.low) && color(value.high));
+}
+
 function isReportProps(value: unknown): boolean {
   return isRecord(value) && Object.values(value).every(prop => typeof prop === 'string' && prop.length <= 20_000);
 }
@@ -57,6 +69,8 @@ function isBlock(block: unknown, ids: Set<string>, count: { value: number }, nes
     if (view !== undefined) {
       if (!isRecord(view) || typeof view.source !== 'string' || !isRecord(view.filters)
         || !Object.values(view.filters).every(values => Array.isArray(values) && values.every(v => typeof v === 'string'))) return false;
+      if (view.formats !== undefined && (!isRecord(view.formats)
+        || !Object.values(view.formats).every(isColumnFormat))) return false;
       const sort = view.sort;
       if (sort !== undefined && (!isRecord(sort) || typeof sort.key !== 'string'
         || (sort.dir !== 'asc' && sort.dir !== 'desc'))) return false;

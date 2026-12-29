@@ -22,7 +22,7 @@ import { ReportChart } from './ChartSheetPage';
 import { reportThemes } from './reportTemplates';
 import { INTERNAL_ROW_ID } from './types';
 import type { ChartConfig, ColumnDef, Row } from './types';
-import { getTableScale, reportPaletteOptions, reportScaleOptions } from './reportChartColors';
+import { columnFormat, columnStyle, reportPaletteOptions } from './reportChartColors';
 import '@puckeditor/core/puck.css';
 import './ReportDocument.css';
 
@@ -267,21 +267,6 @@ const rowLimitField: Field<number | undefined> = {
   render: ({ value, onChange }) => <RowLimitField value={value} onChange={onChange} />,
 };
 
-function ScaleColumnField({ value, onChange }: { value?: string; onChange: (value: string) => void }) {
-  const { state } = useReport();
-  const selected = useReportPuck(({ selectedItem }) => selectedItem);
-  if (selected?.type !== 'Table' || !selected.props.valueScale || selected.props.valueScale === 'off') return null;
-  const columns = state.getSchema(selected.props.table)?.columns.filter(numericColumn) ?? [];
-  const options = [{ value: '', label: 'All numeric columns' },
-    ...columns.map(column => ({ value: column.name, label: column.displayName ?? column.name })),
-    ...(value && !columns.some(column => column.name === value) ? [{ value, label: `${value} (missing)` }] : [])];
-  return (
-    <FieldLabel label="Apply colours to">
-      <AutoField field={{ type: 'select', label: 'Apply colours to', options }} value={value ?? ''} onChange={onChange} />
-    </FieldLabel>
-  );
-}
-
 function ReportTableControls({ id, editing, view, rowLimit, children }: {
   id: string; editing: boolean; view?: ReportTableView; rowLimit?: number; children: ReactNode;
 }) {
@@ -317,16 +302,15 @@ function ReportTable({ table, title, valueScale = 'off', scaleColumn }: ReportBl
   const sourceRows = state.getRows(table);
   const headers: ReportColumn<Row>[] = columns.map(column => ({
     key: column.name, label: column.displayName ?? column.name,
+    format: columnFormat(view, column.name,
+      numericColumn(column) && (!scaleColumn || column.name === scaleColumn) ? valueScale : undefined),
     display: row => state.resolveColumnPath(table, row, column.name),
     number: numericColumn(column) ? row => column.type === 'calculated'
       ? state.resolveCalculatedValue(table, row, column.name)
       : row[column.name]?.trim() ? Number(row[column.name]) : undefined : undefined,
   }));
   const rows = reportTableRows(sourceRows, headers, view, rowLimit);
-  const fields = headers.filter(column => column.number && (!scaleColumn || column.key === scaleColumn));
-  const numbers = valueScale === 'off' ? [] : rows.map(row =>
-    Object.fromEntries(fields.map(column => [column.key, column.number?.(row)])));
-  const styleFor = getTableScale(numbers, fields.map(column => column.key), valueScale);
+  const cells = headers.map(column => ({ ...column, style: columnStyle(rows, column) }));
   return (
     <section className="report-table-section">
       {title && <h2>{title}</h2>}
@@ -337,8 +321,8 @@ function ReportTable({ table, title, valueScale = 'off', scaleColumn }: ReportBl
             {!rows.length && <tr><td colSpan={columns.length}>No rows to display.</td></tr>}
             {rows.map((row, index) => (
               <tr key={row[INTERNAL_ROW_ID] || index}>
-                {headers.map(column => (
-                  <td key={column.key} style={styleFor(numbers[index]?.[column.key])}>
+                {cells.map(column => (
+                  <td key={column.key} style={column.style(row)}>
                     {column.display(row)}
                   </td>
                 ))}
@@ -546,14 +530,11 @@ const config: ReportConfig = {
     },
     Table: {
       label: 'Workbook table',
-      defaultProps: { title: '', table: '', valueScale: 'off', scaleColumn: '' },
+      defaultProps: { title: '', table: '' },
       fields: {
         title: { type: 'text', label: 'Heading' },
         table: { type: 'custom', label: 'Workbook table', render: ({ value, onChange }) => <TableField value={value} onChange={onChange} /> },
         rowLimit: rowLimitField,
-        valueScale: { type: 'select', label: 'Colour scale', options: reportScaleOptions },
-        scaleColumn: { type: 'custom', render: ({ value, onChange }) =>
-          <ScaleColumnField value={value} onChange={onChange} /> },
       },
       render: ({ id, puck, view, rowLimit, ...props }) =>
         <ReportTableControls id={id} editing={puck.isEditing} view={view} rowLimit={rowLimit}>

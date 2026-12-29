@@ -1,6 +1,7 @@
 // cartocolor ships JavaScript only. Each numeric key selects a published class count.
 declare module 'cartocolor' {
   type Scheme = { [count: number]: string[]; tags: string[] };
+  export const cb_RdYlGn: Scheme, cb_RdBu: Scheme, cb_PRGn: Scheme, cb_PuOr: Scheme;
   export const DarkMint: Scheme, Teal: Scheme, BluGrn: Scheme, Emrld: Scheme, Mint: Scheme;
   export const BluYl: Scheme, TealGrn: Scheme, ag_GrnYl: Scheme;
   export const RedOr: Scheme, OrYel: Scheme, Peach: Scheme, PinkYl: Scheme;

@@ -1,9 +1,12 @@
 import { createContext, useContext, type Ref } from 'react';
-import type { ReportTableView } from '../shared/reportTypes';
+import type { ReportColumnFormat, ReportTableView } from '../shared/reportTypes';
 
 export type ReportColumn<T> = {
   key: string;
   label: string;
+  description?: string;
+  format?: ReportColumnFormat;
+  hasTotal?: boolean;
   display: (row: T) => string;
   number?: (row: T) => number | undefined;
 };

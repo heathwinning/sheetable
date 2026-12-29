@@ -30,7 +30,7 @@ import { ChartFilterControl } from './ChartFilterControl';
 import { applyChartFilters, getChartFilters, getChartFilterValues, getInitialChartFilterValues } from './chartFilters';
 import type { ChartFilter, ChartFilterValues } from './chartFilters';
 import { ChartDirection, ChartPalette } from './reportChartTheme';
-import { getReportChartColors, getTableScale } from './reportChartColors';
+import { getReportChartColors, columnFormat, columnStyle } from './reportChartColors';
 import { DATE_FEATURES, formatMonthDay, getFeature, isIntegerDateFeature, stripFeature } from './columnExpressions';
 
 const RGL = WidthProvider(GridLayout);
@@ -288,10 +288,23 @@ function ReportPivotTable({ config, colDefs, rowData, totalRow }: {
     const field = column.field;
     const label = column.headerName ?? '';
     const numeric = column.type === 'numericColumn';
-    // Flat comparison headers retain their previous grouped sort and filter keys.
     const keyPath = column.context?.reportHeaderPath ?? [...path, label];
+    const fieldType = numeric ? field.replace(/_\d+$/, '') : field;
+    let key = JSON.stringify([fieldType, ...keyPath]);
+    // A flat value column is the same column with or without its % change neighbour.
+    // Preserve the older grouped key if it already carries a sort, filter or format.
+    if (fieldType === '_col' && !path.length) {
+      const grouped = JSON.stringify([fieldType, label, 'Total']);
+      key = view?.sort?.key === grouped || view?.filters[grouped] || view?.formats?.[grouped]
+        ? grouped : JSON.stringify([fieldType, label]);
+    }
+    const isTotal = fieldType === '_total' || fieldType === '_subtotal';
+    const legacy = numeric && (!isTotal || config.reportScaleTotals)
+      ? fieldType === '_change' ? config.reportPercentScale : config.reportValueScale
+      : undefined;
     const header: Column = {
-      key: JSON.stringify([numeric ? field.replace(/_\d+$/, '') : field, ...keyPath]), label,
+      key, label, description: fieldType === '_change' ? keyPath.join(' · ') : [...path, label].join(' · '),
+      hasTotal: !!totalRow, format: columnFormat(view, key, legacy, config.reportScaleTotals),
       display: row => field.startsWith('_change_') ? formatChange(row[field])
         : typeof row[field] === 'number' ? formatValue(row[field], config) : String(row[field] ?? ''),
       number: numeric ? row => typeof row[field] === 'number' ? row[field] : undefined : undefined,
@@ -302,17 +315,10 @@ function ReportPivotTable({ config, colDefs, rowData, totalRow }: {
   }
 
   colDefs.forEach(column => addHeader(column, 0));
-  const isTotalField = (field: string) => field === '_total' || field.startsWith('_subtotal_');
-  const includeTotals = config.reportScaleTotals ?? false;
   const visible = reportTableRows(rowData, columns, view, rowLimit);
-  const rows = totalRow ? [...visible, visible.length === rowData.length ? totalRow : { ...totalRow, _dim_0: 'Total (all)' }] : visible;
-  const scaleRows = includeTotals ? rows : visible;
-  const fields = columns.filter(({ field, numeric }) => numeric && (includeTotals || !isTotalField(field)))
-    .map(column => column.field);
-  const valueScale = getTableScale(scaleRows, fields.filter(field => !field.startsWith('_change_')),
-    config.reportValueScale ?? 'off');
-  const percentScale = getTableScale(scaleRows, fields.filter(field => field.startsWith('_change_')),
-    config.reportPercentScale ?? 'off');
+  const footer = totalRow && visible.length !== rowData.length ? { ...totalRow, _dim_0: 'Total (all)' } : totalRow;
+  const rows = footer ? [...visible, footer] : visible;
+  const cells = columns.map(column => ({ ...column, style: columnStyle(visible, column, footer) }));
 
   return (
     <table>
@@ -328,14 +334,9 @@ function ReportPivotTable({ config, colDefs, rowData, totalRow }: {
       <tbody>
         {rows.map((row, index) => (
           <tr key={index} className={index === visible.length ? 'report-pivot-total' : undefined}>
-            {columns.map(({ field, numeric, display }) => {
-              const value = row[field];
-              if (!numeric && field === '_dim_0') return <th key={field} scope="row">{String(value ?? '')}</th>;
-              const isPercent = field.startsWith('_change_');
-              const cellStyle = numeric && (includeTotals || (index !== visible.length && !isTotalField(field)))
-                ? (isPercent ? percentScale(value) : valueScale(value)) : undefined;
-              return <td key={field} className={numeric ? 'report-pivot-value' : undefined}
-                style={cellStyle}>
+            {cells.map(({ field, numeric, display, style }) => {
+              if (field === '_dim_0') return <th key={field} scope="row" style={style(row)}>{display(row)}</th>;
+              return <td key={field} className={numeric ? 'report-pivot-value' : undefined} style={style(row)}>
                 {display(row)}
               </td>;
             })}

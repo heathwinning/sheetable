@@ -1,6 +1,6 @@
 import tinycolor from 'tinycolor2';
 import * as carto from 'cartocolor';
-import { interpolateRgb, piecewise } from 'd3-interpolate';
+import { interpolateRgb } from 'd3-interpolate';
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
@@ -14,15 +14,23 @@ const server = await createServer({
   appType: 'custom',
 });
 after(() => server.close());
-const { getReportChartColors, getTableScale, reportPaletteOptions } =
+const { getReportChartColors, tableSchemes, columnStyle, reportPaletteOptions } =
   await server.ssrLoadModule('/src/reportChartColors.ts');
 const { ReportChart } = await server.ssrLoadModule('/src/ChartSheetPage.tsx');
 
-const tableRamp = piecewise(interpolateRgb, carto.Temps[7]);
-const tableColor = position => tableRamp((1 - position) / 2);
-const lowColor = tableColor(-1);
-const neutralColor = tableColor(0);
-const highColor = tableColor(1);
+const { TableContext } = await server.ssrLoadModule('/src/reportTableView.ts');
+const [lowColor, highColor] = [carto.cb_RdYlGn[7][0], carto.cb_RdYlGn[7][6]];
+const neutralColor = '#ffffff';
+const normalized = color => tinycolor(color).toHexString();
+const column = format => ({
+  key: 'x', label: 'X', number: row => row.x, display: row => String(row.x), format,
+});
+const scaleFormat = (low = lowColor, high = highColor, includeTotal = false) =>
+  ({ type: 'scale', low, high, includeTotal });
+const background = style => style && normalized(style.backgroundColor);
+const tableColor = position => normalized(position < 0
+  ? interpolateRgb(lowColor, neutralColor)(position + 1)
+  : interpolateRgb(neutralColor, highColor)(position));
 
 test('the report catalogue contains all CARTO schemes and reverses colours without mutations', () => {
   const keys = new Set(reportPaletteOptions.map(option => option.value));
@@ -57,29 +65,43 @@ test('continuous schemes interpolate and provide distinct colours', () => {
   }
 });
 
-test('reversed table scales swap colours while preserving neutral and missing values', () => {
-  for (const mode of ['range', 'zero']) {
-    const rows = [{ x: -2 }, { x: 0 }, { x: 8 }];
-    const reversed = getTableScale(rows, ['x'], mode + '-reversed');
-    assert.equal(reversed(8).backgroundColor, lowColor);
-    assert.equal(reversed(0).backgroundColor, neutralColor);
-    assert.equal(reversed(-2).backgroundColor, mode === 'range' ? highColor : tableColor(0.25));
-    assert.equal(reversed(null), undefined);
+test('table schemes use CARTO endpoints and scales are symmetric with a white midpoint', () => {
+  const rows = [{ x: -2 }, { x: 0 }, { x: 8 }, { x: null }, { x: Infinity }, { x: NaN }];
+  assert.equal(tableSchemes[0].low, lowColor);
+  assert.equal(tableSchemes[0].high, highColor);
+  for (const { low, high } of tableSchemes) {
+    const zero = { x: 0 };
+    assert.equal(background(columnStyle([zero], column(scaleFormat(low, high)))(zero)), neutralColor);
   }
+  const style = columnStyle(rows, column(scaleFormat()));
+  assert.equal(background(style(rows[0])), tableColor(-0.25));
+  assert.equal(background(style(rows[1])), neutralColor);
+  assert.equal(background(style(rows[2])), normalized(highColor));
+  for (const row of rows.slice(3)) assert.equal(style(row), undefined);
+  const reversed = columnStyle(rows, column(scaleFormat(highColor, lowColor)));
+  assert.equal(background(reversed(rows[2])), normalized(lowColor));
+  assert.equal(background(reversed(rows[1])), neutralColor);
+  const negative = columnStyle([{ x: -8 }, { x: -2 }], column(scaleFormat()));
+  assert.equal(background(negative({ x: -8 })), normalized(lowColor));
+  assert.equal(background(negative({ x: -2 })), tableColor(-0.25));
 });
 
-test('change scale is symmetric, bounded and ignores missing and nonfinite values', () => {
-  const scale = getTableScale([{ a: -0.5, b: 0.25 }, { a: null, b: Infinity }, { a: NaN, b: 1 }], ['a', 'b'], 'zero');
+test('scale contrast, fills, and total participation', () => {
+  const rows = [{ x: -0.5 }, { x: 0.25 }, { x: 1 }];
+  const total = { x: 10 };
+  const scale = columnStyle(rows, column(scaleFormat()), total);
   for (let i = -100; i <= 100; i++) {
-    const { color, backgroundColor } = scale(i / 100);
+    const { color, backgroundColor } = scale({ x: i / 100 });
     assert.ok(tinycolor.readability(backgroundColor, color) >= 4.5);
   }
-  assert.equal(scale(0).backgroundColor, neutralColor);
-  assert.equal(scale(-1).backgroundColor, lowColor);
-  assert.equal(scale(1).backgroundColor, highColor);
-  assert.notEqual(scale(0.25).backgroundColor, scale(0.5).backgroundColor);
-  assert.equal(scale(null), undefined);
-  assert.equal(scale(Infinity), undefined);
+  assert.equal(scale(total), undefined);
+  const included = columnStyle(rows, column(scaleFormat(lowColor, highColor, true)), total);
+  assert.equal(background(included(total)), normalized(highColor));
+  assert.equal(background(included(rows[2])), tableColor(0.1));
+  const fill = columnStyle(rows, column({ type: 'fill', color: '#123456', includeTotal: true }), total);
+  assert.equal(background(fill(rows[0])), '#123456');
+  assert.equal(background(fill(total)), '#123456');
+  assert.equal(columnStyle(rows, column({ type: 'off' }))(rows[0]), undefined);
 });
 
 test('report filters apply to pivot totals and change cells alone receive color', async () => {
@@ -109,7 +131,7 @@ test('report filters apply to pivot totals and change cells alone receive color'
     resolveColumnPath: (_table, row, path) => String(row[path] ?? ''),
   };
   const html = renderToStaticMarkup(React.createElement(ReportChart, { config, state }));
-  assert.ok(html.includes(highColor));
+  assert.ok(html.includes('background-color:'));
   assert.doesNotMatch(html, /scope="row">B</);
   assert.equal((html.match(/background-color:/g) ?? []).length, 2);
   const plain = renderToStaticMarkup(React.createElement(ReportChart, { config: { ...config, reportPercentScale: 'off' }, state }));
@@ -185,14 +207,15 @@ function renderScalePivot(overrides = {}, rows = [
   );
 }
 
-test('report pivot scales are off by default and value and percent scales are independent', () => {
+test('legacy report scales map to independent symmetric column scales', () => {
   const plain = renderScalePivot();
   assert.ok(plain.flat().every(cell => !cell.color));
   const values = renderScalePivot({ reportValueScale: 'range' });
   const valueCells = values.flat().filter(cell => cell.color);
   assert.equal(valueCells.length, 4);
-  assert.equal(valueCells.find(cell => cell.value === '10')?.color, lowColor);
-  assert.equal(valueCells.find(cell => cell.value === '40')?.color, highColor);
+  assert.equal(normalized(valueCells.find(cell => cell.value === '30').color), normalized(highColor));
+  assert.equal(normalized(valueCells.find(cell => cell.value === '40').color), normalized(highColor));
+  assert.equal(normalized(valueCells.find(cell => cell.value === '10').color), tableColor(1 / 3));
   const percents = renderScalePivot({ reportPercentScale: 'range' });
   assert.equal(percents.flat().filter(cell => cell.color).length, 2);
   assert.ok(percents.flat().filter(cell => cell.color).every(cell => cell.value.includes('%')));
@@ -200,6 +223,8 @@ test('report pivot scales are off by default and value and percent scales are in
   assert.equal(both.flat().filter(cell => cell.color).length, 6);
   assert.deepEqual(both.flat().filter(cell => cell.color && cell.value.includes('%')),
     percents.flat().filter(cell => cell.color));
+  const reversed = renderScalePivot({ reportValueScale: 'range-reversed' }).flat();
+  assert.equal(normalized(reversed.find(cell => cell.value === '40').color), normalized(lowColor));
   const noComparison = renderScalePivot({ reportPercentScale: 'range', tablePercentChange: false });
   assert.ok(noComparison.flat().every(cell => !cell.color));
 });
@@ -216,31 +241,55 @@ test('report pivot totals only participate when opted in', () => {
     excluded.flat().find(cell => cell.value === '40')?.color);
 });
 
-test('zero scales center mixed signs and constant values stay neutral', () => {
+test('one-sided and mixed-sign columns center zero', () => {
   const rows = [
     { item: 'A', year: '2023', amount: -10 },
     { item: 'A', year: '2024', amount: 0 },
     { item: 'B', year: '2023', amount: 20 },
   ];
-  const symmetric = renderScalePivot({ reportValueScale: 'zero', tablePercentChange: false }, rows).flat();
-  assert.equal(symmetric.find(cell => cell.value === '-10')?.color, tableColor(-0.5));
-  const mixed = renderScalePivot({ reportValueScale: 'range', tablePercentChange: false }, rows).flat();
-  assert.equal(mixed.find(cell => cell.value === '-10')?.color, lowColor);
-  assert.equal(mixed.find(cell => cell.value === '0')?.color, neutralColor);
-  assert.equal(mixed.find(cell => cell.value === '20')?.color, highColor);
-  const constant = renderScalePivot({ reportValueScale: 'range', tablePercentChange: false }, [
-    { item: 'A', year: '2023', amount: 5 },
-    { item: 'B', year: '2023', amount: 5 },
-  ]).flat();
-  assert.ok(constant.some(cell => cell.color));
-  assert.ok(constant.filter(cell => cell.color).every(cell => cell.color === neutralColor));
-});
-
-test('range scale uses the halfway point for one-sided values', () => {
-  const cells = renderScalePivot({ reportValueScale: 'range', tablePercentChange: false }, [
+  const cells = renderScalePivot({ reportValueScale: 'zero', tablePercentChange: false }, rows).flat();
+  assert.equal(normalized(cells.find(cell => cell.value === '-10').color), tableColor(-0.5));
+  assert.equal(normalized(cells.find(cell => cell.value === '0').color), neutralColor);
+  assert.equal(normalized(cells.find(cell => cell.value === '20').color), normalized(highColor));
+  const positive = renderScalePivot({ reportValueScale: 'range', tablePercentChange: false }, [
     { item: 'A', year: '2023', amount: 10 },
     { item: 'A', year: '2024', amount: 20 },
     { item: 'B', year: '2023', amount: 30 },
   ]).flat();
-  assert.equal(cells.find(cell => cell.value === '20')?.color, neutralColor);
+  assert.equal(normalized(positive.find(cell => cell.value === '10').color), tableColor(1 / 3));
+  assert.equal(normalized(positive.find(cell => cell.value === '20').color), normalized(highColor));
+});
+
+test('table context applies formatting to an individual pivot column', () => {
+  const config = {
+    id: 'pivot', title: 'Pivot', type: 'table', table: 'sales',
+    xColumn: 'item', yColumn: 'amount', aggregate: 'sum',
+    tableRows: ['item'], tableColumns: ['year'], tablePercentChange: true,
+  };
+  const columns = [
+    { path: 'item', label: 'Item', type: 'text' },
+    { path: 'year', label: 'Year', type: 'text' },
+    { path: 'amount', label: 'Amount', type: 'decimal' },
+  ];
+  const rows = [
+    { item: 'A', year: '2023', amount: 10 },
+    { item: 'A', year: '2024', amount: 20 },
+    { item: 'B', year: '2023', amount: 30 },
+    { item: 'B', year: '2024', amount: 40 },
+  ];
+  const state = {
+    getRows: () => rows, getColumnPaths: () => columns, revision: 1,
+    resolveColumnPath: (_table, row, path) => String(row[path] ?? ''),
+  };
+  const view = {
+    source: JSON.stringify([config.id, config.table, config.tableRows, config.tableColumns]),
+    filters: {},
+    formats: { [JSON.stringify(['_col', '2024', 'Total'])]: { type: 'scale', low: '#ff0000', high: '#00ff00' } },
+  };
+  for (const tablePercentChange of [true, false]) {
+    const html = renderToStaticMarkup(React.createElement(TableContext.Provider, { value: { view } },
+      React.createElement(ReportChart, { config: { ...config, tablePercentChange }, state })));
+    const colored = [...html.matchAll(/<td([^>]*background-color:[^>]*)>([^<]*)<\/td>/g)];
+    assert.deepEqual(colored.map(match => match[2]), ['20', '40']);
+  }
 });

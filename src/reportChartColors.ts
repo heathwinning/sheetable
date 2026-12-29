@@ -1,16 +1,12 @@
+import { max } from 'd3-array';
+import { scaleDiverging } from 'd3-scale';
+import type { ReportColumnFormat, ReportTableView } from '../shared/reportTypes';
+import type { ReportColumn } from './reportTableView';
 import * as carto from 'cartocolor';
 import { interpolateRgb, piecewise } from 'd3-interpolate';
 import tinycolor from 'tinycolor2';
 import { defaultReportPalette, isReportPalette, reportPalettes, type ReportPalette } from '../shared/reportPalettes';
 import type { ReportScale } from './types';
-
-export const reportScaleOptions: { value: ReportScale; label: string }[] = [
-  { value: 'off', label: 'Off' },
-  { value: 'range', label: 'Table min to max' },
-  { value: 'range-reversed', label: 'Table min to max (reversed)' },
-  { value: 'zero', label: 'Zero-centred' },
-  { value: 'zero-reversed', label: 'Zero-centred (reversed)' },
-];
 
 export const paletteGroups = Object.entries(reportPalettes).map(([label, schemes]) => ({
   label,
@@ -63,48 +59,50 @@ export function getReportChartColors(palette: ReportPalette = defaultReportPalet
   return reversed ? colors.reverse() : colors;
 }
 
-export const tableStops = [...carto.Temps[7]].reverse();
-const tableColor = piecewise(interpolateRgb, tableStops);
-
-export function getChangeCellStyle(value: unknown, maximum: number): { backgroundColor: string; color: string } | undefined {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
-  const position = maximum > 0 && Number.isFinite(maximum) ? Math.max(-1, Math.min(1, value / maximum)) : 0;
-  const backgroundColor = tableColor((position + 1) / 2);
-  const color = tinycolor.mostReadable(backgroundColor, ['#000', '#fff']).toHexString();
-  return { backgroundColor, color };
+// Only use the ColorBrewer endpoints. Zero is always pure white.
+function endpoints(label: string, colors: string[]) {
+  return { label, low: colors[0], high: colors[colors.length - 1] };
 }
 
-const noColour = (): undefined => undefined;
+export const tableSchemes = [
+  endpoints('Red to green', carto.cb_RdYlGn[7]),
+  endpoints('Red to blue', carto.cb_RdBu[7]),
+  endpoints('Purple to green', carto.cb_PRGn[7]),
+  endpoints('Orange to purple', carto.cb_PuOr[7]),
+];
 
-/** Build one scale from the finite numeric cells in the selected fields. */
-export function getTableScale(rows: Record<string, unknown>[], fields: string[], mode: ReportScale) {
-  if (mode === 'off') return noColour;
-  let min = Infinity;
-  let max = -Infinity;
-  for (const row of rows) {
-    for (const field of fields) {
-      const value = row[field];
-      if (typeof value !== 'number' || !Number.isFinite(value)) continue;
-      min = Math.min(min, value);
-      max = Math.max(max, value);
-    }
+export function columnFormat(view: ReportTableView | undefined, key: string, legacy?: ReportScale,
+  includeTotal = false): ReportColumnFormat | undefined {
+  if (view?.formats && Object.hasOwn(view.formats, key)) return view.formats[key];
+  // Existing reports inherit their enabled columns and direction until overridden.
+  if (!legacy || legacy === 'off') return;
+  const { low, high } = tableSchemes[0];
+  return legacy.endsWith('-reversed')
+    ? { type: 'scale', low: high, high: low, includeTotal }
+    : { type: 'scale', low, high, includeTotal };
+}
+
+function cellStyle(backgroundColor: string) {
+  return { backgroundColor, color: tinycolor.mostReadable(backgroundColor, ['#000', '#fff']).toHexString() };
+}
+
+export function columnStyle<T>(rows: T[], column: ReportColumn<T>, totalRow?: T) {
+  const { format, number } = column;
+  if (!format || format.type === 'off') return () => undefined;
+  if (format.type === 'fill') {
+    const style = cellStyle(format.color);
+    return (row: T) => row === totalRow && !format.includeTotal ? undefined : style;
   }
-  if (min === Infinity) return noColour;
-  const direction = mode.endsWith('-reversed') ? -1 : 1;
-  if (mode === 'zero' || mode === 'zero-reversed') {
-    const maximum = Math.max(Math.abs(min), Math.abs(max));
-    return (value: unknown) => getChangeCellStyle(typeof value === 'number' ? direction * value : value, maximum);
-  }
-  return (value: unknown) => {
-    if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
-    if (min === max) return getChangeCellStyle(0, 1);
-    // A range crossing zero has its neutral point at zero. Otherwise use the midpoint.
-    let position: number;
-    if (min < 0 && max > 0) {
-      position = value < 0 ? value / -min : value / max;
-    } else {
-      position = 2 * ((value - min) / (max - min)) - 1;
-    }
-    return getChangeCellStyle(direction * position, 1);
+  if (!number) return () => undefined;
+  const values = totalRow !== undefined && format.includeTotal ? [...rows, totalRow] : rows;
+  const magnitude = max(values, row => {
+    const value = number(row);
+    return value != null && Number.isFinite(value) ? Math.abs(value) : undefined;
+  }) ?? 0;
+  const scale = scaleDiverging([-magnitude, 0, magnitude], [format.low, '#ffffff', format.high]).clamp(true);
+  return (row: T) => {
+    if (row === totalRow && !format.includeTotal) return;
+    const value = number(row);
+    if (value != null && Number.isFinite(value)) return cellStyle(scale(value));
   };
 }

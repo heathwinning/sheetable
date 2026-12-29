@@ -71,3 +71,16 @@ test('table and chart definitions accept only positive safe integer row limits',
     }
   }
 });
+
+test('report column formats allow only recognised types and six-digit hex colours', () => {
+  const valid = format => isReportDefinition({ version: 1, data: { root: { props: {} },
+    content: [{ type: 'Table', props: { id: 't', title: '', table: 'Sales',
+      view: { ...view, formats: { value: format } } } }] } });
+  assert.equal(valid({ type: 'scale', low: '#d73027', high: '#1a9850', includeTotal: true }), true);
+  assert.equal(valid({ type: 'fill', color: '#AB12ef' }), true);
+  assert.equal(valid({ type: 'off' }), true);
+  for (const format of [null, { type: 'gradient' }, { type: 'fill', color: 'red' },
+    { type: 'scale', low: '#ffffff' }, { type: 'fill', color: '#ffffff', includeTotal: 'yes' }]) {
+    assert.equal(valid(format), false);
+  }
+});
