@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { ReportColumnFormat, ReportTableView } from '../shared/reportTypes';
+import { validGradientLimits, type ReportColumnFormat, type ReportTableView } from '../shared/reportTypes';
 import { tableSchemes } from './reportChartColors';
 import { useTableView, type ReportColumn } from './reportTableView';
 import Select from 'react-select';
@@ -21,10 +21,21 @@ function ColumnFormatDialog<T>({ column, onApply, onClose }: {
   const [colors, setColors] = useState(initial?.type === 'scale'
     ? { low: initial.low, high: initial.high } : tableSchemes[0]);
   const multiplier = column.percentage ? 100 : 1;
-  const [midpoint, setMidpoint] = useState(() => {
-    const value = initial?.type === 'scale' ? initial.midpoint ?? 0 : 0;
+  const scale = initial?.type === 'scale' ? initial : undefined;
+  function inputValue(value?: number) {
+    if (value === undefined) return '';
     return column.percentage ? String(Number((value * multiplier).toPrecision(15))) : String(value);
-  });
+  }
+  const [lower, setLower] = useState(() => inputValue(scale?.lowerLimit));
+  const [midpoint, setMidpoint] = useState(() => inputValue(scale?.midpoint ?? 0));
+  const [upper, setUpper] = useState(() => inputValue(scale?.upperLimit));
+  const limits = {
+    lowerLimit: lower === '' ? undefined : Number(lower) / multiplier,
+    midpoint: Number(midpoint) / multiplier,
+    upperLimit: upper === '' ? undefined : Number(upper) / multiplier,
+  };
+  const invalidLimits = type === 'scale' && !validGradientLimits(limits);
+  const unit = column.percentage ? ' (%)' : '';
   const [midColor, setMidColor] = useState(initial?.type === 'scale' ? initial.midColor ?? '#ffffff' : '#ffffff');
   const [color, setColor] = useState(initial?.type === 'fill' ? initial.color : '#dbeafe');
   const [includeTotal, setIncludeTotal] = useState(initial?.type !== 'off' && !!initial?.includeTotal);
@@ -36,8 +47,8 @@ function ColumnFormatDialog<T>({ column, onApply, onClose }: {
       <h2 id={title} className="app-dialog-title">Format {column.description ?? column.label}</h2>
       <form onSubmit={event => {
         event.preventDefault();
-        onApply(type === 'scale' ? { type, low: colors.low, high: colors.high,
-          midpoint: Number(midpoint) / multiplier, midColor, ...total }
+        if (invalidLimits) return;
+        onApply(type === 'scale' ? { type, low: colors.low, high: colors.high, midColor, ...limits, ...total }
           : type === 'fill' ? { type, color, ...total } : { type });
         event.currentTarget.closest('dialog')?.close();
       }}>
@@ -67,11 +78,23 @@ function ColumnFormatDialog<T>({ column, onApply, onClose }: {
               <label>High <input type="color" value={colors.high}
                 onChange={event => setColors({ ...colors, high: event.target.value })} /></label>
             </div>
-            <label className="app-dialog-field">
-              <span className="app-dialog-label">Midpoint value{column.percentage ? ' (%)' : ''}</span>
-              <input type="number" required step="any" className="app-dialog-input" value={midpoint}
-                onChange={event => setMidpoint(event.target.value)} />
-            </label>
+            <div className="report-format-limits">
+              <label>Low limit{unit}
+                <input type="number" step="any" className="app-dialog-input" placeholder="Auto" value={lower}
+                  onChange={event => setLower(event.target.value)} />
+              </label>
+              <label>Midpoint{unit}
+                <input type="number" required step="any" className="app-dialog-input" value={midpoint}
+                  onChange={event => setMidpoint(event.target.value)} />
+              </label>
+              <label>High limit{unit}
+                <input type="number" step="any" className="app-dialog-input" placeholder="Auto" value={upper}
+                  onChange={event => setUpper(event.target.value)} />
+              </label>
+            </div>
+            {invalidLimits
+              ? <p role="alert">The low limit must be below the midpoint and the high limit above it.</p>
+              : <p className="chart-config-hint">Values beyond a limit keep its colour. Leave a limit blank for automatic shading.</p>}
             <div className="report-format-actions">
               <button type="button" className="btn-secondary btn-sm"
                 onClick={() => setColors({ low: colors.high, high: colors.low })}>Swap colours</button>
@@ -91,7 +114,7 @@ function ColumnFormatDialog<T>({ column, onApply, onClose }: {
         <div className="app-dialog-actions">
           <button type="button" className="btn-secondary btn-sm"
             onClick={event => event.currentTarget.closest('dialog')?.close()}>Cancel</button>
-          <button type="submit" className="btn-primary btn-sm">Apply</button>
+          <button type="submit" disabled={invalidLimits} className="btn-primary btn-sm">Apply</button>
         </div>
       </form>
     </dialog>, document.body);
@@ -112,7 +135,7 @@ export function ReportHeader<T>({ column, rows, source, rowSpan }: {
   return <th scope="col" rowSpan={rowSpan} aria-sort={dir && (dir === 'asc' ? 'ascending' : 'descending')}>
     {!update ? label : <div className="report-header-tools" ref={enableControls}>
       <button type="button" aria-label={`Sort by ${label}`} onClick={() => update({ ...view, source, filters, sort })}>
-        {label} <span aria-hidden>{dir === 'asc' ? '↑' : dir === 'desc' ? '↓' : '↕'}</span>
+        {label}&nbsp;<span aria-hidden>{dir === 'asc' ? '↑' : dir === 'desc' ? '↓' : '↕'}</span>
       </button>
       <button type="button" aria-label={`Filter ${label}`} aria-pressed={!!values.length} aria-haspopup="dialog"
         onClick={() => setOpen(true)}>

@@ -10,9 +10,17 @@ export type SheetOrderEntry = { type: SheetType; name: string; hidden?: boolean 
 
 export type ReportSummary = { id: string; name: string };
 export type ReportRoot = { theme: string; accent: string; chartPalette?: ReportPalette; chartDirection?: ReportDirection; typography: string; spacing: string; footer: string };
+export type GradientLimits = { lowerLimit?: number; midpoint?: number; upperLimit?: number };
+
+export function validGradientLimits({ lowerLimit, midpoint = 0, upperLimit }: GradientLimits) {
+  return Number.isFinite(midpoint)
+    && (lowerLimit === undefined || (Number.isFinite(lowerLimit) && lowerLimit < midpoint))
+    && (upperLimit === undefined || (Number.isFinite(upperLimit) && upperLimit > midpoint));
+}
+
 export type ReportColumnFormat =
   | { type: 'off' }
-  | { type: 'scale'; low: string; high: string; midpoint?: number; midColor?: string; includeTotal?: boolean }
+  | ({ type: 'scale'; low: string; high: string; midColor?: string; includeTotal?: boolean } & GradientLimits)
   | { type: 'fill'; color: string; includeTotal?: boolean };
 export type ReportTableView = {
   formats?: Record<string, ReportColumnFormat>;
@@ -47,7 +55,7 @@ function isColumnFormat(value: unknown): value is ReportColumnFormat {
   const color = (input: unknown) => typeof input === 'string' && /^#[0-9a-f]{6}$/i.test(input);
   return value.type === 'off' || (value.type === 'fill' && color(value.color))
     || (value.type === 'scale' && color(value.low) && color(value.high)
-      && (value.midpoint === undefined || Number.isFinite(value.midpoint))
+      && validGradientLimits(value)
       && (value.midColor === undefined || color(value.midColor)));
 }
 

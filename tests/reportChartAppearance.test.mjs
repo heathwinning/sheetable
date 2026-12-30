@@ -119,6 +119,43 @@ test('custom scale midpoint uses equal distances on both sides and an optional n
   assert.equal(background(equal({ x: 5 })), '#123456');
 });
 
+test('explicit scale limits clamp values and preserve the midpoint', () => {
+  const rows = [-20, -2, 2, 10, 30].map(x => ({ x }));
+  const style = columnStyle(rows, column({
+    ...scaleFormat(), midpoint: 2, midColor: '#123456', lowerLimit: -2, upperLimit: 10,
+  }));
+  const colorAt = x => background(style({ x }));
+  assert.equal(colorAt(-20), normalized(lowColor));
+  assert.equal(colorAt(-2), normalized(lowColor));
+  assert.equal(colorAt(2), '#123456');
+  assert.equal(colorAt(10), normalized(highColor));
+  assert.equal(colorAt(30), normalized(highColor));
+});
+
+test('a single scale limit is supported and the other side is automatic', () => {
+  const rows = [-8, -4, 0, 4, 8].map(x => ({ x }));
+  const lower = columnStyle(rows, column({ ...scaleFormat(), lowerLimit: -4 }));
+  const upper = columnStyle([...rows, { x: 1e6 }], column({ ...scaleFormat(), upperLimit: 4 }));
+  assert.equal(background(lower({ x: -8 })), normalized(lowColor));
+  assert.equal(background(lower({ x: -4 })), normalized(lowColor));
+  assert.equal(background(lower({ x: 0 })), neutralColor);
+  assert.equal(background(lower({ x: 8 })), normalized(highColor));
+  assert.equal(background(upper({ x: -8 })), normalized(lowColor));
+  assert.equal(background(upper({ x: 0 })), neutralColor);
+  assert.equal(background(upper({ x: 4 })), normalized(highColor));
+  assert.equal(background(upper({ x: 8 })), normalized(highColor));
+});
+
+test('percentage scale limits use stored ratios', () => {
+  const rows = [-0.5, -0.25, 0, 0.5, 1].map(x => ({ x }));
+  const style = columnStyle(rows, column({ ...scaleFormat(), lowerLimit: -0.25, upperLimit: 0.5 }));
+  assert.equal(background(style({ x: -0.5 })), normalized(lowColor));
+  assert.equal(background(style({ x: -0.25 })), normalized(lowColor));
+  assert.equal(background(style({ x: 0 })), neutralColor);
+  assert.equal(background(style({ x: 0.5 })), normalized(highColor));
+  assert.equal(background(style({ x: 1 })), normalized(highColor));
+});
+
 test('report filters apply to pivot totals and change cells alone receive color', async () => {
   const columns = [
     { path: 'item', label: 'Item', type: 'text' },

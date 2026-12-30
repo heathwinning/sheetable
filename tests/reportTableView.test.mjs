@@ -100,3 +100,25 @@ test('scale formats validate optional finite midpoints and six-digit midpoint co
     assert.equal(valid({ ...scale, midColor }), false);
   }
 });
+
+test('scale limits must be finite and strictly surround the midpoint', () => {
+  const valid = format => isReportDefinition({ version: 1, data: { root: { props: {} },
+    content: [{ type: 'Table', props: { id: 't', title: '', table: 'Sales',
+      view: { ...view, formats: { value: format } } } }] } });
+  const scale = { type: 'scale', low: '#d73027', high: '#1a9850' };
+  assert.equal(valid({ ...scale, lowerLimit: -0.25, upperLimit: 0.5 }), true);
+  assert.equal(valid({ ...scale, lowerLimit: -1 }), true);
+  assert.equal(valid({ ...scale, upperLimit: 1 }), true);
+  assert.equal(valid({ ...scale, midpoint: 5, lowerLimit: 2, upperLimit: 8 }), true);
+  for (const limit of [NaN, Infinity, -Infinity, '1', null]) {
+    assert.equal(valid({ ...scale, lowerLimit: limit }), false);
+    assert.equal(valid({ ...scale, upperLimit: limit }), false);
+  }
+  for (const format of [
+    { lowerLimit: 0 }, { lowerLimit: 1 }, { upperLimit: 0 }, { upperLimit: -1 },
+    { midpoint: 5, lowerLimit: 5 }, { midpoint: 5, lowerLimit: 6 },
+    { midpoint: 5, upperLimit: 5 }, { midpoint: 5, upperLimit: 4 },
+  ]) {
+    assert.equal(valid({ ...scale, ...format }), false);
+  }
+});

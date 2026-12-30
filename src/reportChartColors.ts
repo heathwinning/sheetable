@@ -1,4 +1,4 @@
-import { max } from 'd3-array';
+import { extent } from 'd3-array';
 import { scaleDiverging } from 'd3-scale';
 import type { ReportColumnFormat, ReportTableView } from '../shared/reportTypes';
 import type { ReportColumn } from './reportTableView';
@@ -94,14 +94,21 @@ export function columnStyle<T>(rows: T[], column: ReportColumn<T>, totalRow?: T)
     return (row: T) => row === totalRow && !format.includeTotal ? undefined : style;
   }
   if (!number) return () => undefined;
-  const values = totalRow !== undefined && format.includeTotal ? [...rows, totalRow] : rows;
-  const { midpoint = 0, midColor = '#ffffff' } = format;
-  const magnitude = max(values, row => {
-    const value = number(row);
-    return value != null && Number.isFinite(value) ? Math.abs(value - midpoint) : undefined;
-  }) ?? 0;
-  const scale = scaleDiverging([midpoint - magnitude, midpoint, midpoint + magnitude],
-    [format.low, midColor, format.high]).clamp(true);
+  const { midpoint = 0, midColor = '#ffffff', lowerLimit, upperLimit } = format;
+  let low = lowerLimit, high = upperLimit;
+  if (low === undefined || high === undefined) {
+    const values = totalRow !== undefined && format.includeTotal ? [...rows, totalRow] : rows;
+    const [min, max] = extent(values, row => {
+      const value = number(row);
+      return Number.isFinite(value) ? value : undefined;
+    });
+    // Keep automatic gradients symmetric. A capped side must not stretch the other side.
+    const distance = Math.max(0, low === undefined ? midpoint - (min ?? midpoint) : 0,
+      high === undefined ? (max ?? midpoint) - midpoint : 0);
+    low ??= midpoint - distance;
+    high ??= midpoint + distance;
+  }
+  const scale = scaleDiverging([low, midpoint, high], [format.low, midColor, format.high]).clamp(true);
   return (row: T) => {
     if (row === totalRow && !format.includeTotal) return;
     const value = number(row);
