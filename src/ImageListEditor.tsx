@@ -3,6 +3,7 @@ import * as api from './api';
 import { Thumb } from './Thumb';
 import { parseListItems, serializeListItems } from './listValue';
 import { ImageViewer } from './ImageViewer';
+import { moveItem } from './moveItem';
 
 interface ImageListEditorProps {
   value: string;
@@ -15,14 +16,6 @@ const iconButton: React.CSSProperties = {
   background: 'rgba(0,0,0,0.6)', color: '#fff', border: 'none', borderRadius: 3,
   width: 18, height: 18, fontSize: 11, lineHeight: '18px', padding: 0, cursor: 'pointer',
 };
-
-function moveItem<T>(items: T[], from: number, to: number): T[] {
-  if (to < 0 || to >= items.length || from === to) return items;
-  const next = [...items];
-  const [item] = next.splice(from, 1);
-  next.splice(to, 0, item);
-  return next;
-}
 
 interface ImageOrderEditorProps {
   items: string[];

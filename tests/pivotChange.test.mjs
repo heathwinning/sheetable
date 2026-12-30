@@ -163,3 +163,38 @@ test('hidden totals preserve the values with one or no column dimensions', () =>
   assert.doesNotMatch(noColumns, /Total|report-pivot-total/);
   assert.deepEqual(bodyRows(noColumns), [['A', '22']]);
 });
+
+const { TableContext } = await server.ssrLoadModule('/src/reportTableView.ts');
+function renderOrdered(rows, overrides, keys) {
+  const config = chart({ tablePercentChange: true, ...overrides });
+  const source = JSON.stringify([config.id, config.table, config.tableRows, config.tableColumns]);
+  const view = { source, filters: {}, columnOrder: keys.map(key => JSON.stringify(key)) };
+  return renderToStaticMarkup(React.createElement(TableContext.Provider, { value: { view } },
+    React.createElement(ReportChart, { config, state: stateFor(rows) })));
+}
+
+test('manual order moves changes independently and keeps years, comparisons and footer aligned', () => {
+  const html = renderOrdered([
+    { item: 'A', year: '2022', amount: '10' },
+    { item: 'A', year: '2023', amount: '20' },
+    { item: 'A', year: '2024', amount: '30' },
+  ], {}, [
+    ['_dim_0', 'Item'], ['_col', '2024'], ['_col', '2023'], ['_col', '2022'],
+    ['_change', '2024', '% change'], ['_change', '2023', '% change'],
+  ]);
+  assert.match(html, /2024 · % change.*2023 · % change/);
+  const expected = ['30', '20', '10', formatPercent(0.5), formatPercent(1), '60'];
+  assert.deepEqual(bodyRows(html), [['A', ...expected], ['Total', ...expected]]);
+});
+
+test('manual order repeats split group headings and appends newly available columns', () => {
+  const html = renderOrdered([
+    { item: 'A', year: '2023', region: 'East', amount: '10' },
+    { item: 'A', year: '2024', region: 'East', amount: '12' },
+    { item: 'A', year: '2023', region: 'West', amount: '20' },
+  ], { tableColumns: ['year', 'region'], tableTotalPosition: 'none' }, [
+    ['_dim_0', 'Item'], ['_col', '2023', 'East'], ['_col', '2024', 'East'], ['_col', '2023', 'West'],
+  ]);
+  assert.match(html, /2023<.*2024<.*2023<.*2024</);
+  assert.deepEqual(bodyRows(html), [['A', '10', '12', '20', formatPercent(-0.6)]]);
+});

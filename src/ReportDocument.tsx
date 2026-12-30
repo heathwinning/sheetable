@@ -16,8 +16,8 @@ import * as api from './api';
 import type { UseAppStateReturn } from './useAppState';
 import { useSheetRows } from './useSheetRows';
 import { Thumb } from './Thumb';
-import { ReportHeader } from './ReportTableControls';
-import { reportTableRows, TableContext, useTableView, type ReportColumn } from './reportTableView';
+import { ReportColumnOrder, ReportHeader } from './ReportTableControls';
+import { reportTableColumns, reportTableRows, TableContext, useTableView, type ReportColumn } from './reportTableView';
 import { ReportChart } from './ChartSheetPage';
 import { reportThemes } from './reportTemplates';
 import { INTERNAL_ROW_ID } from './types';
@@ -287,7 +287,17 @@ function TableEditor({ id, view, rowLimit, children }: { id: string; view?: Repo
   return <TableContext.Provider value={{ view, rowLimit, update, enableControls }}>{children}</TableContext.Provider>;
 }
 
-const enableControls = (element: HTMLElement | null) => registerOverlayPortal(element, { disableDrag: true });
+// Let the column handle receive pointer events before stopping the report block drag.
+function enableControls(element: HTMLElement | null) {
+  if (!element) return;
+  const cleanup = registerOverlayPortal(element, { disableDragOnFocus: false });
+  const stop = (event: PointerEvent) => event.stopPropagation();
+  element.addEventListener('pointerdown', stop);
+  return () => {
+    element.removeEventListener('pointerdown', stop);
+    cleanup?.();
+  };
+}
 
 function ReportTable({ table, title, valueScale = 'off', scaleColumn }: ReportBlocks['Table']) {
   const { state } = useReport();
@@ -300,7 +310,7 @@ function ReportTable({ table, title, valueScale = 'off', scaleColumn }: ReportBl
   const columns = schema.columns.filter(column => column.showInGrid !== false && column.type !== 'image'
     && !(column.type === 'list' && column.listOf === 'image'));
   const sourceRows = state.getRows(table);
-  const headers: ReportColumn<Row>[] = columns.map(column => ({
+  const generated: ReportColumn<Row>[] = columns.map(column => ({
     key: column.name, label: column.displayName ?? column.name,
     format: columnFormat(view, column.name,
       numericColumn(column) && (!scaleColumn || column.name === scaleColumn) ? valueScale : undefined),
@@ -309,27 +319,30 @@ function ReportTable({ table, title, valueScale = 'off', scaleColumn }: ReportBl
       ? state.resolveCalculatedValue(table, row, column.name)
       : row[column.name]?.trim() ? Number(row[column.name]) : undefined : undefined,
   }));
+  const headers = reportTableColumns(generated, view);
   const rows = reportTableRows(sourceRows, headers, view, rowLimit);
   const cells = headers.map(column => ({ ...column, style: columnStyle(rows, column) }));
   return (
     <section className="report-table-section">
       {title && <h2>{title}</h2>}
       {(!update && rows.length === 0) || columns.length === 0 ? <p>No rows to display.</p> : (
-        <table>
-          <thead><tr>{headers.map(column => <ReportHeader key={column.key} column={column} rows={sourceRows} source={table} />)}</tr></thead>
-          <tbody>
-            {!rows.length && <tr><td colSpan={columns.length}>No rows to display.</td></tr>}
-            {rows.map((row, index) => (
-              <tr key={row[INTERNAL_ROW_ID] || index}>
-                {cells.map(column => (
-                  <td key={column.key} style={column.style(row)}>
-                    {column.display(row)}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <ReportColumnOrder source={table} columns={headers}>
+          <table>
+            <thead><tr>{headers.map(column => <ReportHeader key={column.key} column={column} rows={sourceRows} source={table} />)}</tr></thead>
+            <tbody>
+              {!rows.length && <tr><td colSpan={columns.length}>No rows to display.</td></tr>}
+              {rows.map((row, index) => (
+                <tr key={row[INTERNAL_ROW_ID] || index}>
+                  {cells.map(column => (
+                    <td key={column.key} style={column.style(row)}>
+                      {column.display(row)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </ReportColumnOrder>
       )}
     </section>
   );

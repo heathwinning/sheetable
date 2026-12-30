@@ -23,6 +23,7 @@ export type ReportColumnFormat =
   | ({ type: 'scale'; low: string; high: string; midColor?: string; includeTotal?: boolean } & GradientLimits)
   | { type: 'fill'; color: string; includeTotal?: boolean };
 export type ReportTableView = {
+  columnOrder?: string[];
   formats?: Record<string, ReportColumnFormat>;
   source: string;
   sort?: { key: string; dir: 'asc' | 'desc' };
@@ -79,6 +80,9 @@ function isBlock(block: unknown, ids: Set<string>, count: { value: number }, nes
     if (view !== undefined) {
       if (!isRecord(view) || typeof view.source !== 'string' || !isRecord(view.filters)
         || !Object.values(view.filters).every(values => Array.isArray(values) && values.every(v => typeof v === 'string'))) return false;
+      if (view.columnOrder !== undefined && (!Array.isArray(view.columnOrder)
+        || !view.columnOrder.every(key => typeof key === 'string')
+        || new Set(view.columnOrder).size !== view.columnOrder.length)) return false;
       if (view.formats !== undefined && (!isRecord(view.formats)
         || !Object.values(view.formats).every(isColumnFormat))) return false;
       const sort = view.sort;

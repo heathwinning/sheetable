@@ -122,3 +122,13 @@ test('scale limits must be finite and strictly surround the midpoint', () => {
     assert.equal(valid({ ...scale, ...format }), false);
   }
 });
+
+test('report column orders accept unique keys and ignore removed columns', async () => {
+  const { reportTableColumns } = await server.ssrLoadModule('/src/reportTableView.ts');
+  const valid = columnOrder => isReportDefinition({ version: 1, data: { root: { props: {} },
+    content: [{ type: 'Chart', props: { id: 'p', title: '', chart: 'pivot', view: { ...view, columnOrder } } }] } });
+  assert.equal(valid(['value', 'old']), true);
+  for (const invalid of ['value', [1], ['value', 'value'], null]) assert.equal(valid(invalid), false);
+  assert.deepEqual(reportTableColumns(columns, { ...view, columnOrder: ['old', 'value'] }), [columns[1], columns[0]]);
+  assert.equal(reportTableColumns(columns, view), columns);
+});

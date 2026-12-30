@@ -1,15 +1,52 @@
-import { useId, useState } from 'react';
+import { DragDropProvider, useDraggable, useDroppable } from '@dnd-kit/react';
+import { useContext, useId, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { validGradientLimits, type ReportColumnFormat, type ReportTableView } from '../shared/reportTypes';
 import { tableSchemes } from './reportChartColors';
-import { useTableView, type ReportColumn } from './reportTableView';
+import { TableContext, useTableView, type ReportColumn } from './reportTableView';
 import Select from 'react-select';
 import { dialogSelectStyles } from './selectStyles';
+import { moveItem } from './moveItem';
 
 const option = (value: string) => ({ value, label: value || '(Blank)' });
 
 function gradient(low: string, high: string, middle: string) {
   return { backgroundImage: `linear-gradient(to right, ${low}, ${middle}, ${high})` };
+}
+
+export function ReportColumnOrder({ source, columns, children }: {
+  source: string; columns: { key: string }[]; children: ReactNode;
+}) {
+  const { view, update, enableControls } = useTableView(source);
+  if (!update) return children;
+  const keys = columns.map(column => column.key);
+  function save(columnOrder?: string[]) {
+    update?.({ ...view, source, filters: view?.filters ?? {}, columnOrder });
+  }
+  return <DragDropProvider onDragEnd={({ canceled, operation: { source, target } }) => {
+    if (canceled || !source || !target || source.id === target.id) return;
+    const from = keys.indexOf(String(source.id));
+    const to = keys.indexOf(String(target.id));
+    if (from >= 0 && to >= 0) save(moveItem(keys, from, to));
+  }}>
+    {view?.columnOrder && <div className="report-order-reset" ref={enableControls}>
+      <button type="button" className="btn-secondary btn-sm" onClick={() => save()}>Reset column order</button>
+    </div>}
+    {children}
+  </DragDropProvider>;
+}
+
+function HeaderTools({ columnKey, name, children }: { columnKey: string; name: string; children: ReactNode }) {
+  const { enableControls } = useContext(TableContext);
+  const { ref, isDragging } = useDraggable({ id: columnKey });
+  const { ref: dropRef, isDropTarget } = useDroppable({ id: columnKey });
+  return <div ref={enableControls}>
+    <div className="report-header-tools" ref={dropRef} data-drop-target={isDropTarget && !isDragging}>
+      <button type="button" className="report-column-grip" ref={ref}
+        aria-label={`Move ${name}`} title={`Drag to move ${name}`}>⠿</button>
+      {children}
+    </div>
+  </div>;
 }
 
 function ColumnFormatDialog<T>({ column, onApply, onClose }: {
@@ -123,7 +160,7 @@ function ColumnFormatDialog<T>({ column, onApply, onClose }: {
 export function ReportHeader<T>({ column, rows, source, rowSpan }: {
   column: ReportColumn<T>; rows: T[]; source: string; rowSpan?: number;
 }) {
-  const { view, update, enableControls } = useTableView(source);
+  const { view, update } = useTableView(source);
   const [open, setOpen] = useState(false);
   const [formatOpen, setFormatOpen] = useState(false);
   const id = useId();
@@ -133,7 +170,7 @@ export function ReportHeader<T>({ column, rows, source, rowSpan }: {
   const values = Object.hasOwn(filters, key) ? filters[key] : [];
   const sort: ReportTableView['sort'] = dir === 'desc' ? undefined : { key, dir: dir ? 'desc' : 'asc' };
   return <th scope="col" rowSpan={rowSpan} aria-sort={dir && (dir === 'asc' ? 'ascending' : 'descending')}>
-    {!update ? label : <div className="report-header-tools" ref={enableControls}>
+    {!update ? label : <HeaderTools columnKey={key} name={column.description ?? label}>
       <button type="button" aria-label={`Sort by ${label}`} onClick={() => update({ ...view, source, filters, sort })}>
         {label}&nbsp;<span aria-hidden>{dir === 'asc' ? '↑' : dir === 'desc' ? '↓' : '↕'}</span>
       </button>
@@ -170,6 +207,6 @@ export function ReportHeader<T>({ column, rows, source, rowSpan }: {
             <button className="btn-primary btn-sm">Done</button>
           </form>
         </dialog>, document.body)}
-    </div>}
+    </HeaderTools>}
   </th>;
 }

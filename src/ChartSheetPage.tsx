@@ -24,8 +24,8 @@ import { applyChartValueFormat } from './chartFormat';
 import { buildPivotTable, buildPlotData, pivotPercentChange, dimSortKey, getChartRollingWindow, getChartYTransform, getReportColorIndices, type ChartDatum } from './chartData';
 import { newChart } from './newChart';
 import { ChartConfigModal } from './ChartConfigModal';
-import { ReportHeader } from './ReportTableControls';
-import { reportTableRows, useTableView, type ReportColumn } from './reportTableView';
+import { ReportColumnOrder, ReportHeader } from './ReportTableControls';
+import { reportTableColumns, reportTableRows, useTableView, type ReportColumn } from './reportTableView';
 import { ChartFilterControl } from './ChartFilterControl';
 import { applyChartFilters, getChartFilters, getChartFilterValues, getInitialChartFilterValues } from './chartFilters';
 import type { ChartFilter, ChartFilterValues } from './chartFilters';
@@ -275,16 +275,15 @@ function ReportPivotTable({ config, colDefs, rowData, totalRow }: {
   const { view, rowLimit } = useTableView(source);
   type Column = ReportColumn<Record<string, unknown>>;
   const headers: { label?: string; colSpan: number; column?: Column }[][] = [];
-  const columns: (Column & { field: string; numeric: boolean })[] = [];
+  const generated: (Column & { field: string; numeric: boolean; groups: ColGroupDef[] })[] = [];
 
-  function addHeader(column: ColDef | ColGroupDef, depth: number, path: string[] = []): number {
-    const row = headers[depth] ?? (headers[depth] = []);
+  function collect(column: ColDef | ColGroupDef, groups: ColGroupDef[]) {
     if ('children' in column) {
-      const colSpan = column.children.reduce((count, child) => count + addHeader(child, depth + 1, [...path, column.headerName ?? '']), 0);
-      row.push({ label: column.headerName, colSpan });
-      return colSpan;
+      column.children.forEach(child => collect(child, [...groups, column]));
+      return;
     }
-    if (!column.field) return 0;
+    if (!column.field) return;
+    const path = groups.map(group => group.headerName ?? '');
     const field = column.field;
     const label = column.headerName ?? '';
     const numeric = column.type === 'numericColumn';
@@ -292,10 +291,10 @@ function ReportPivotTable({ config, colDefs, rowData, totalRow }: {
     const fieldType = numeric ? field.replace(/_\d+$/, '') : field;
     let key = JSON.stringify([fieldType, ...keyPath]);
     // A flat value column is the same column with or without its % change neighbour.
-    // Preserve the older grouped key if it already carries a sort, filter or format.
+    // Preserve the older grouped key if it already carries a sort, filter, format or custom order.
     if (fieldType === '_col' && !path.length) {
       const grouped = JSON.stringify([fieldType, label, 'Total']);
-      key = view?.sort?.key === grouped || view?.filters[grouped] || view?.formats?.[grouped]
+      key = view?.sort?.key === grouped || view?.filters[grouped] || view?.formats?.[grouped] || view?.columnOrder?.includes(grouped)
         ? grouped : JSON.stringify([fieldType, label]);
     }
     const isTotal = fieldType === '_total' || fieldType === '_subtotal';
@@ -310,18 +309,28 @@ function ReportPivotTable({ config, colDefs, rowData, totalRow }: {
         : typeof row[field] === 'number' ? formatValue(row[field], config) : String(row[field] ?? ''),
       number: numeric ? row => typeof row[field] === 'number' ? row[field] : undefined : undefined,
     };
-    columns.push({ ...header, field, numeric });
-    row.push({ colSpan: 1, column: header });
-    return 1;
+    generated.push({ ...header, field, numeric, groups });
   }
 
-  colDefs.forEach(column => addHeader(column, 0));
+  colDefs.forEach(column => collect(column, []));
+  const columns = reportTableColumns(generated, view);
+  // A custom order can split a group. Repeat its heading for each contiguous run.
+  columns.forEach((column, index) => {
+    column.groups.forEach((group, depth) => {
+      const row = headers[depth] ??= [];
+      if (columns[index - 1]?.groups[depth] === group) row[row.length - 1].colSpan++;
+      else row.push({ label: group.headerName, colSpan: 1 });
+    });
+    const row = headers[column.groups.length] ??= [];
+    const showPeriod = view?.columnOrder?.length && column.percentage && !column.groups.length;
+    row.push({ colSpan: 1, column: showPeriod && column.description ? { ...column, label: column.description } : column });
+  });
   const visible = reportTableRows(rowData, columns, view, rowLimit);
   const footer = totalRow && visible.length !== rowData.length ? { ...totalRow, _dim_0: 'Total (all)' } : totalRow;
   const rows = footer ? [...visible, footer] : visible;
   const cells = columns.map(column => ({ ...column, style: columnStyle(visible, column, footer) }));
 
-  return (
+  return <ReportColumnOrder source={source} columns={columns}>
     <table>
       <thead>
         {headers.map((row, depth) => (
@@ -345,7 +354,7 @@ function ReportPivotTable({ config, colDefs, rowData, totalRow }: {
         ))}
       </tbody>
     </table>
-  );
+  </ReportColumnOrder>;
 }
 
 // ── Chart Renderer ────────────────────────────────────────────────────────────

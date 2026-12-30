@@ -14,6 +14,13 @@ export type ReportColumn<T> = {
 
 const order = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
+// Keep new columns in their generated order after the ones explicitly arranged.
+export function reportTableColumns<T extends { key: string }>(columns: T[], view?: ReportTableView): T[] {
+  if (!view?.columnOrder?.length) return columns;
+  const rank = new Map(view.columnOrder.map((key, index) => [key, index]));
+  return columns.toSorted((a, b) => (rank.get(a.key) ?? rank.size) - (rank.get(b.key) ?? rank.size));
+}
+
 export function reportTableRows<T>(rows: T[], columns: ReportColumn<T>[], view?: ReportTableView, rowLimit?: number) {
   const ordered = applyTableView(rows, columns, view);
   return rowLimit && rowLimit < ordered.length ? ordered.slice(0, rowLimit) : ordered;
