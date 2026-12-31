@@ -1290,6 +1290,7 @@ body {
   gap: 4px;
   min-width: 0;
 }
+.chart-config-field input[type=range] { width: 100%; }
 .chart-config-pair {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));

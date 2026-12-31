@@ -121,9 +121,9 @@ test('only published palette identifiers are accepted for reports and chart over
   }
 });
 
-test('palette settings persist at both levels and accept only known values', () => {
+test('palette settings persist at both levels and validate spacing', () => {
   const config = { ...chart, reportPalette: 'BluYl', reportDirection: 'normal',
-    reportPaletteSpacing: 'spaced', reportValueScale: 'range-reversed', reportPercentScale: 'zero-reversed' };
+    reportPaletteSpacing: 50, reportValueScale: 'range-reversed', reportPercentScale: 'zero-reversed' };
   const report = definition([block(encodeReportChart(config))]);
   report.data.root.props.chartDirection = 'reverse';
   assert.ok(isReportDefinition(report));
@@ -131,7 +131,11 @@ test('palette settings persist at both levels and accept only known values', () 
   report.data.root.props.chartDirection = 'invalid';
   assert.equal(isReportDefinition(report), false);
   assert.equal(decodeReportChart(encodeReportChart({ ...config, reportDirection: 'invalid' })), undefined);
-  assert.equal(decodeReportChart(encodeReportChart({ ...config, reportPaletteSpacing: 'unknown' })), undefined);
+  for (const spacing of [-1, 101, 'unknown']) {
+    assert.equal(decodeReportChart(encodeReportChart({ ...config, reportPaletteSpacing: spacing })), undefined);
+  }
+  const legacy = { ...config, reportPaletteSpacing: 'spaced' };
+  assert.deepEqual(decodeReportChart(encodeReportChart(legacy)), legacy);
 });
 
 test('value calculation and format survive report validation', () => {

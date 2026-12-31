@@ -7,6 +7,8 @@ const string = (value: unknown): value is string => typeof value === 'string';
 const number = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 const boolean = (value: unknown): value is boolean => typeof value === 'boolean';
 const oneOf = (...choices: string[]) => (value: unknown) => string(value) && choices.includes(value);
+const paletteSpacing = (value: unknown) => value === 'consecutive' || value === 'spaced'
+  || (number(value) && value >= 0 && value <= 100);
 export const isReportScale = oneOf('off', 'range', 'zero', 'range-reversed', 'zero-reversed');
 export const isReportDirection = oneOf('normal', 'reverse');
 const arrayOf = (check: (value: unknown) => boolean) => (value: unknown) => Array.isArray(value) && value.every(check);
@@ -65,7 +67,7 @@ export function decodeReportChart(value: string): ChartConfig | undefined {
     filterValue: string,
     ...filterChecks,
     reportPalette: isReportPalette, reportDirection: isReportDirection,
-    reportPaletteSpacing: oneOf('consecutive', 'spaced'),
+    reportPaletteSpacing: paletteSpacing,
     reportValueScale: isReportScale, reportPercentScale: isReportScale, reportScaleTotals: boolean,
   });
   return valid ? chart as unknown as ChartConfig : undefined;

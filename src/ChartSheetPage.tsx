@@ -432,7 +432,8 @@ const ChartRendererInner: React.FC<{
 }> = ({ config, data, seriesKeys, reportColors, rateUnit, rows, resolveColumnPath, getColumnPaths, report }) => {
   const chartPalette = React.useContext(ChartPalette);
   const chartDirection = React.useContext(ChartDirection);
-  const paletteSpacing = config.reportPaletteSpacing ?? 'consecutive';
+  const paletteSpacing = typeof config.reportPaletteSpacing === 'number'
+    ? config.reportPaletteSpacing : config.reportPaletteSpacing === 'spaced' ? 100 : 0;
   const colors = report
     ? getReportChartColors(config.reportPalette ?? chartPalette, reportColors?.count ?? 1,
       (config.reportDirection ?? chartDirection) === 'reverse', paletteSpacing)

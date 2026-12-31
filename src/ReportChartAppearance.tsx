@@ -22,11 +22,8 @@ export function ReportChartAppearance({ config, onChange }: {
     { value: 'normal' as const, label: 'Standard' },
     { value: 'reverse' as const, label: 'Reversed' },
   ];
-  const spacingOptions = [
-    { value: 'consecutive' as const, label: 'Consecutive swatches' },
-    { value: 'spaced' as const, label: 'Spread across palette' },
-  ];
-  const paletteSpacing = config.reportPaletteSpacing ?? 'consecutive';
+  const paletteSpacing = typeof config.reportPaletteSpacing === 'number'
+    ? config.reportPaletteSpacing : config.reportPaletteSpacing === 'spaced' ? 100 : 0;
   return (
     <div className="chart-config-field">
       <label className="app-dialog-label" htmlFor="report-chart-palette">Chart palette</label>
@@ -62,15 +59,13 @@ export function ReportChartAppearance({ config, onChange }: {
         styles={dialogSelectStyles}
         onChange={option => onChange({ ...config, reportDirection: option?.value || undefined })}
       />
-      <label className="app-dialog-label" htmlFor="report-chart-palette-spacing">Categorical palette spacing</label>
-      <Select
-        inputId="report-chart-palette-spacing"
-        options={spacingOptions}
-        value={spacingOptions.find(option => option.value === paletteSpacing)}
-        isSearchable={false}
-        styles={dialogSelectStyles}
-        onChange={option => onChange({ ...config, reportPaletteSpacing: option?.value ?? 'consecutive' })}
-      />
+      <label className="chart-config-field" htmlFor="report-chart-palette-spacing">
+        <span className="app-dialog-label">Categorical palette spacing <span className="chart-config-optional">({paletteSpacing}%)</span></span>
+        <input id="report-chart-palette-spacing" type="range" min={0} max={100} step={1}
+          value={paletteSpacing} aria-valuetext={`${paletteSpacing}% spread`}
+          onChange={event => onChange({ ...config, reportPaletteSpacing: Number(event.target.value) })} />
+      </label>
+      <p className="chart-config-hint">0% uses consecutive swatches; 100% spans the full palette.</p>
     </div>
   );
 }

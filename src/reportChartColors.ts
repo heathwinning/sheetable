@@ -3,10 +3,10 @@ import { scaleDiverging } from 'd3-scale';
 import type { ReportColumnFormat, ReportTableView } from '../shared/reportTypes';
 import type { ReportColumn } from './reportTableView';
 import * as carto from 'cartocolor';
-import { interpolateRgb, interpolateRound, piecewise } from 'd3-interpolate';
+import { interpolateRgb, piecewise } from 'd3-interpolate';
 import tinycolor from 'tinycolor2';
 import { defaultReportPalette, isReportPalette, reportPalettes, type ReportPalette } from '../shared/reportPalettes';
-import type { ReportPaletteSpacing, ReportScale } from './types';
+import type { ReportScale } from './types';
 
 export const paletteGroups = Object.entries(reportPalettes).map(([label, schemes]) => ({
   label,
@@ -17,7 +17,7 @@ export const paletteGroups = Object.entries(reportPalettes).map(([label, schemes
 export const reportPaletteOptions = paletteGroups.flatMap(group => group.options.map(option =>
   ({ ...option, label: `${group.label} · ${option.label}` })));
 
-type PaletteSampler = (count: number, spacing: ReportPaletteSpacing) => string[];
+type PaletteSampler = (count: number, spacing: number) => string[];
 
 // Studio is the darkest report paper. Keep the relative brightness of ramp
 // stops by applying the same amount of shading to the whole ramp.
@@ -42,11 +42,13 @@ function preparePalette(palette: ReportPalette): PaletteSampler {
     const swatches = scheme[maxSize];
     const colors = (palette.startsWith('cb_') ? swatches : swatches.slice(0, -1))
       .map(color => onPaper([color])[0]);
-    const index = interpolateRound(0, colors.length - 1);
-    return (count: number, spacing: ReportPaletteSpacing) => {
+    return (count: number, spacing: number) => {
       const length = Math.min(count, colors.length);
-      if (spacing === 'consecutive') return colors.slice(0, length);
-      return Array.from({ length }, (_, i) => colors[index(length === 1 ? 0 : i / (length - 1))]);
+      const spread = Math.max(0, Math.min(100, spacing)) / 100;
+      const step = length > 1
+        ? 1 + (((colors.length - 1) / (length - 1)) - 1) * spread
+        : 0;
+      return Array.from({ length }, (_, i) => colors[Math.min(colors.length - 1, Math.round(i * step))]);
     };
   }
   const stops = onPaper([...scheme[7]]);
@@ -66,7 +68,7 @@ export function getReportChartColors(
   palette: ReportPalette = defaultReportPalette,
   count = 5,
   reversed = false,
-  spacing: ReportPaletteSpacing = 'consecutive',
+  spacing = 0,
 ): readonly string[] {
   const sample = palettes.get(isReportPalette(palette) ? palette : defaultReportPalette)!;
   const colors = sample(Math.max(1, count), spacing);

@@ -112,7 +112,7 @@ export interface ChartFilterConfig {
 
 export type ReportScale = 'off' | 'range' | 'zero' | 'range-reversed' | 'zero-reversed';
 export type ReportDirection = 'normal' | 'reverse';
-export type ReportPaletteSpacing = 'consecutive' | 'spaced';
+export type ReportPaletteSpacing = number | 'consecutive' | 'spaced';
 
 export interface ChartConfig {
   id: string;
@@ -176,6 +176,7 @@ export interface ChartConfig {
   reportFilters?: import('./chartFilters').ChartFilterValues;
   reportPalette?: import('../shared/reportPalettes').ReportPalette;
   reportDirection?: ReportDirection;
+  /** Palette spread percentage: 0 uses consecutive swatches, 100 spans the palette. */
   reportPaletteSpacing?: ReportPaletteSpacing;
   reportValueScale?: ReportScale;
   reportPercentScale?: ReportScale;
