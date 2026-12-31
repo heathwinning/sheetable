@@ -69,9 +69,18 @@ export function splitPieData(data: ChartDatum[]) {
   const parentOrder = inner.map((_, parent) => parent).sort((a, b) => inner[b] - inner[a]);
   const parentPositions = Array<number>(data.length);
   parentOrder.forEach((parent, position) => { parentPositions[parent] = position; });
+  const childOrder = Array<number>(data.length).fill(0);
   const outer = childrenByParent.flat().sort((a, b) =>
     parentPositions[a.parent] - parentPositions[b.parent] || b.value - a.value);
-  return { inner, outer, parentOrder };
+  return {
+    inner,
+    outer: outer.map(slice => ({
+      ...slice,
+      rank: childOrder[slice.parent]++,
+      count: childrenByParent[slice.parent].length,
+    })),
+    parentOrder,
+  };
 }
 
 // Report colors follow the full source domain, while the plotted order remains

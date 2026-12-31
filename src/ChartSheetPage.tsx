@@ -759,12 +759,12 @@ const ChartRendererInner: React.FC<{
     const rings = split ? splitPieData(data) : undefined;
     const parentOrder = rings?.parentOrder ?? data.map((_, i) => i);
     const parentPosition = new Map(parentOrder.map((parent, position) => [parent, position]));
-    const pieData = parentOrder.map(i => ({
+    const pieData = parentOrder.map((i, position) => ({
       name: fmtDimVal(String(data[i].x), config.xColumn),
       value: rings?.inner[i] ?? data[i].values[0] ?? 0,
-      fill: colorAt(i),
+      fill: rings ? colors[position % colors.length] : colorAt(i),
     }));
-    const outer = split && rings?.outer.map(({ parent, series, value }) => {
+    const outer = split && rings?.outer.map(({ parent, series, value, rank, count }) => {
       const position = parentPosition.get(parent);
       if (position === undefined) throw new Error('Pie ring data references an unknown parent');
       const parentSlice = pieData[position];
@@ -773,7 +773,7 @@ const ChartRendererInner: React.FC<{
         subcategory: fmtDimVal(seriesKeys[series], split),
         name: `${parentSlice.name} → ${fmtDimVal(seriesKeys[series], split)}`,
         value,
-        fill: interpolateRgb(parentSlice.fill, '#fff')(0.12 + 0.48 * series / Math.max(1, seriesKeys.length - 1)),
+        fill: interpolateRgb(parentSlice.fill, '#fff')(0.12 + 0.48 * rank / Math.max(1, count - 1)),
       };
     });
     return (
