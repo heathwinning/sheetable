@@ -32,11 +32,14 @@ const tableColor = position => normalized(position < 0
   ? interpolateRgb(lowColor, neutralColor)(position + 1)
   : interpolateRgb(neutralColor, highColor)(position));
 
-test('the report catalogue contains all CARTO schemes and reverses colours without mutations', () => {
+test('the report catalogue contains curated CARTO schemes and reverses colours without mutations', () => {
   const keys = new Set(reportPaletteOptions.map(option => option.value));
   const schemes = Object.keys(carto).filter(key => !key.startsWith('cb_'));
   assert.equal(schemes.length, 34);
-  assert.deepEqual([...keys].sort(), schemes.sort());
+  assert.deepEqual([...keys].sort(), [...keys].filter(key => Object.hasOwn(carto, key)).sort());
+  assert.ok(keys.size < Object.keys(carto).length);
+  assert.ok([...keys].filter(key => carto[key].tags.includes('qualitative')).length > 6);
+  assert.ok([...keys].filter(key => carto[key].tags.includes('quantitative')).length >= 10);
   assert.equal(getReportChartColors()[0].toLowerCase(), carto.Prism[11][0].toLowerCase());
   for (const { value } of reportPaletteOptions) {
     for (const count of [1, 2, 3, 5, 8, 9, 11, 12]) {
@@ -51,14 +54,18 @@ test('the report catalogue contains all CARTO schemes and reverses colours witho
   }
 });
 
-test('qualitative schemes spread series across classified colours and exclude the final grey', () => {
-  for (const key of Object.keys(carto).filter(key => carto[key]?.tags?.includes('qualitative') && !key.startsWith('cb_'))) {
+test('qualitative palettes support consecutive or palette-spaced colours', () => {
+  for (const key of reportPaletteOptions.map(option => option.value).filter(key => carto[key].tags.includes('qualitative'))) {
     const colors = getReportChartColors(key, 100);
-    assert.equal(colors.length, carto[key][11].length - 1, key);
-    assert.ok(colors.every(color => color.toLowerCase() !== '#666666'), key);
+    const maxSize = Math.max(...Object.keys(carto[key]).filter(value => /^\d+$/.test(value)).map(Number));
+    const hasUnclassifiedGrey = !key.startsWith('cb_');
+    assert.equal(colors.length, carto[key][maxSize].length - Number(hasUnclassifiedGrey), key);
+    if (hasUnclassifiedGrey) assert.ok(colors.every(color => color.toLowerCase() !== '#666666'), key);
     assert.deepEqual(getReportChartColors(key, 1), [colors[0]], key);
-    assert.deepEqual(getReportChartColors(key, 2), [colors[0], colors.at(-1)], key);
-    assert.deepEqual(getReportChartColors(key, 3), [
+    assert.deepEqual(getReportChartColors(key, 2), colors.slice(0, 2), key);
+    assert.deepEqual(getReportChartColors(key, 3), colors.slice(0, 3), key);
+    assert.deepEqual(getReportChartColors(key, 2, false, 'spaced'), [colors[0], colors.at(-1)], key);
+    assert.deepEqual(getReportChartColors(key, 3, false, 'spaced'), [
       colors[0], colors[Math.round((colors.length - 1) / 2)], colors.at(-1),
     ], key);
     for (let count = 1; count <= colors.length; count++) {
@@ -68,7 +75,7 @@ test('qualitative schemes spread series across classified colours and exclude th
 });
 
 test('continuous schemes interpolate and provide distinct colours', () => {
-  for (const key of Object.keys(carto).filter(key => !key.startsWith('cb_') && !carto[key]?.tags?.includes('qualitative'))) {
+  for (const key of reportPaletteOptions.map(option => option.value).filter(key => !carto[key].tags.includes('qualitative'))) {
     assert.equal(new Set(getReportChartColors(key, 9)).size, 9, key);
   }
 });

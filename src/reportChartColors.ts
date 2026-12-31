@@ -6,7 +6,7 @@ import * as carto from 'cartocolor';
 import { interpolateRgb, interpolateRound, piecewise } from 'd3-interpolate';
 import tinycolor from 'tinycolor2';
 import { defaultReportPalette, isReportPalette, reportPalettes, type ReportPalette } from '../shared/reportPalettes';
-import type { ReportScale } from './types';
+import type { ReportPaletteSpacing, ReportScale } from './types';
 
 export const paletteGroups = Object.entries(reportPalettes).map(([label, schemes]) => ({
   label,
@@ -16,6 +16,8 @@ export const paletteGroups = Object.entries(reportPalettes).map(([label, schemes
 // Puck's select field has a flat options list.
 export const reportPaletteOptions = paletteGroups.flatMap(group => group.options.map(option =>
   ({ ...option, label: `${group.label} · ${option.label}` })));
+
+type PaletteSampler = (count: number, spacing: ReportPaletteSpacing) => string[];
 
 // Studio is the darkest report paper. Keep the relative brightness of ramp
 // stops by applying the same amount of shading to the whole ramp.
@@ -33,16 +35,17 @@ function onPaper(colors: string[]) {
   return colors.map(color => tinycolor.mix(color, '#000', high).toHexString());
 }
 
-function preparePalette(palette: ReportPalette) {
+function preparePalette(palette: ReportPalette): PaletteSampler {
   const scheme = carto[palette];
   if (scheme.tags.includes('qualitative')) {
-    // CARTO appends grey for unclassified values. Categories can be
-    // adjusted independently since their brightness doesn't encode order.
-    const colors = scheme[11].slice(0, -1).map(color => onPaper([color])[0]);
-    // Spread categories evenly across all classified colours, including both ends.
+    const maxSize = Math.max(...Object.keys(scheme).filter(key => /^\d+$/.test(key)).map(Number));
+    const swatches = scheme[maxSize];
+    const colors = (palette.startsWith('cb_') ? swatches : swatches.slice(0, -1))
+      .map(color => onPaper([color])[0]);
     const index = interpolateRound(0, colors.length - 1);
-    return (count: number) => {
+    return (count: number, spacing: ReportPaletteSpacing) => {
       const length = Math.min(count, colors.length);
+      if (spacing === 'consecutive') return colors.slice(0, length);
       return Array.from({ length }, (_, i) => colors[index(length === 1 ? 0 : i / (length - 1))]);
     };
   }
@@ -56,11 +59,17 @@ function preparePalette(palette: ReportPalette) {
     tinycolor(sample(count === 1 ? 0 : i / (count - 1))).toHexString());
 }
 
-const palettes = new Map(reportPaletteOptions.map(({ value }) => [value, preparePalette(value)]));
+const palettes = new Map<ReportPalette, PaletteSampler>(reportPaletteOptions.map(({ value }) =>
+  [value, preparePalette(value)]));
 
-export function getReportChartColors(palette: ReportPalette = defaultReportPalette, count = 5, reversed = false): readonly string[] {
+export function getReportChartColors(
+  palette: ReportPalette = defaultReportPalette,
+  count = 5,
+  reversed = false,
+  spacing: ReportPaletteSpacing = 'consecutive',
+): readonly string[] {
   const sample = palettes.get(isReportPalette(palette) ? palette : defaultReportPalette)!;
-  const colors = sample(Math.max(1, count));
+  const colors = sample(Math.max(1, count), spacing);
   return reversed ? colors.reverse() : colors;
 }
 

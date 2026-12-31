@@ -22,6 +22,11 @@ export function ReportChartAppearance({ config, onChange }: {
     { value: 'normal' as const, label: 'Standard' },
     { value: 'reverse' as const, label: 'Reversed' },
   ];
+  const spacingOptions = [
+    { value: 'consecutive' as const, label: 'Consecutive swatches' },
+    { value: 'spaced' as const, label: 'Spread across palette' },
+  ];
+  const paletteSpacing = config.reportPaletteSpacing ?? 'consecutive';
   return (
     <div className="chart-config-field">
       <label className="app-dialog-label" htmlFor="report-chart-palette">Chart palette</label>
@@ -36,7 +41,7 @@ export function ReportChartAppearance({ config, onChange }: {
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
             <span>{option.label}</span>
             <span aria-hidden="true" style={{ display: 'inline-flex', gap: 2 }}>
-              {getReportChartColors(option.value || chartPalette, 5, direction === 'reverse').slice(0, 5).map((color, index) => (
+              {getReportChartColors(option.value || chartPalette, 5, direction === 'reverse', paletteSpacing).slice(0, 5).map((color, index) => (
                 <span key={index} style={{ width: 11, height: 11, borderRadius: 2, backgroundColor: color }} />
               ))}
             </span>
@@ -56,6 +61,15 @@ export function ReportChartAppearance({ config, onChange }: {
         isSearchable={false}
         styles={dialogSelectStyles}
         onChange={option => onChange({ ...config, reportDirection: option?.value || undefined })}
+      />
+      <label className="app-dialog-label" htmlFor="report-chart-palette-spacing">Categorical palette spacing</label>
+      <Select
+        inputId="report-chart-palette-spacing"
+        options={spacingOptions}
+        value={spacingOptions.find(option => option.value === paletteSpacing)}
+        isSearchable={false}
+        styles={dialogSelectStyles}
+        onChange={option => onChange({ ...config, reportPaletteSpacing: option?.value ?? 'consecutive' })}
       />
     </div>
   );

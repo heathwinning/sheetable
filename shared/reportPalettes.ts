@@ -1,25 +1,22 @@
 // The worker validates palette keys without loading the colour libraries.
 export const reportPalettes = {
-  'Cool': {
-    DarkMint: 'Dark mint', Teal: 'Teal', BluGrn: 'Blue green', Emrld: 'Emerald',
-    Mint: 'Mint', BluYl: 'Blue yellow', TealGrn: 'Teal green', ag_GrnYl: 'Green–yellow aggregation',
-  },
-  'Warm': {
-    RedOr: 'Red orange', OrYel: 'Orange yellow', Peach: 'Peach', PinkYl: 'Pink yellow',
-    Sunset: 'Sunset', SunsetDark: 'Dark sunset', ag_Sunset: 'Sunset aggregation',
-  },
-  'Purple and pink': {
-    Burg: 'Burgundy', BurgYl: 'Burgundy yellow', Magenta: 'Magenta', Purp: 'Purple', PurpOr: 'Purple orange',
-  },
-  'Earthy': {
-    BrwnYl: 'Brown yellow',
+  'Sequential': {
+    BluYl: 'Blue yellow', BrwnYl: 'Brown yellow', Emrld: 'Emerald',
+    Magenta: 'Magenta', PurpOr: 'Purple orange', Teal: 'Teal', Sunset: 'Sunset',
+    cb_Blues: 'ColorBrewer blues', cb_Greens: 'ColorBrewer greens',
+    cb_Oranges: 'ColorBrewer oranges', cb_Purples: 'ColorBrewer purples',
+    cb_Reds: 'ColorBrewer reds',
   },
   'Categories': {
     Prism: 'Prism', Antique: 'Antique', Bold: 'Bold', Pastel: 'Pastel', Safe: 'Safe', Vivid: 'Vivid',
+    cb_Accent: 'ColorBrewer accent', cb_Dark2: 'ColorBrewer dark 2',
+    cb_Paired: 'ColorBrewer paired', cb_Pastel1: 'ColorBrewer pastel 1',
+    cb_Pastel2: 'ColorBrewer pastel 2', cb_Set1: 'ColorBrewer set 1',
+    cb_Set2: 'ColorBrewer set 2', cb_Set3: 'ColorBrewer set 3',
   },
   'Diverging': {
-    ArmyRose: 'Army rose', Earth: 'Earth', Fall: 'Fall', Geyser: 'Geyser',
-    TealRose: 'Teal rose', Temps: 'Temps', Tropic: 'Tropic',
+    ArmyRose: 'Army rose', Earth: 'Earth', TealRose: 'Teal rose',
+    Temps: 'Temps', Tropic: 'Tropic',
   },
 } as const;
 

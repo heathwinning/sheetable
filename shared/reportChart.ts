@@ -65,6 +65,7 @@ export function decodeReportChart(value: string): ChartConfig | undefined {
     filterValue: string,
     ...filterChecks,
     reportPalette: isReportPalette, reportDirection: isReportDirection,
+    reportPaletteSpacing: oneOf('consecutive', 'spaced'),
     reportValueScale: isReportScale, reportPercentScale: isReportScale, reportScaleTotals: boolean,
   });
   return valid ? chart as unknown as ChartConfig : undefined;

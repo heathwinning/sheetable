@@ -121,9 +121,9 @@ test('only published palette identifiers are accepted for reports and chart over
   }
 });
 
-test('palette directions persist at both levels and accept only known values', () => {
-  const config = { ...chart, reportPalette: 'DarkMint', reportDirection: 'normal',
-    reportValueScale: 'range-reversed', reportPercentScale: 'zero-reversed' };
+test('palette settings persist at both levels and accept only known values', () => {
+  const config = { ...chart, reportPalette: 'BluYl', reportDirection: 'normal',
+    reportPaletteSpacing: 'spaced', reportValueScale: 'range-reversed', reportPercentScale: 'zero-reversed' };
   const report = definition([block(encodeReportChart(config))]);
   report.data.root.props.chartDirection = 'reverse';
   assert.ok(isReportDefinition(report));
@@ -131,6 +131,7 @@ test('palette directions persist at both levels and accept only known values', (
   report.data.root.props.chartDirection = 'invalid';
   assert.equal(isReportDefinition(report), false);
   assert.equal(decodeReportChart(encodeReportChart({ ...config, reportDirection: 'invalid' })), undefined);
+  assert.equal(decodeReportChart(encodeReportChart({ ...config, reportPaletteSpacing: 'unknown' })), undefined);
 });
 
 test('value calculation and format survive report validation', () => {

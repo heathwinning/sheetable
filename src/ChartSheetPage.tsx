@@ -431,9 +431,10 @@ const ChartRendererInner: React.FC<{
 }> = ({ config, data, seriesKeys, reportColors, rateUnit, rows, resolveColumnPath, getColumnPaths, report }) => {
   const chartPalette = React.useContext(ChartPalette);
   const chartDirection = React.useContext(ChartDirection);
+  const paletteSpacing = config.reportPaletteSpacing ?? 'consecutive';
   const colors = report
     ? getReportChartColors(config.reportPalette ?? chartPalette, reportColors?.count ?? 1,
-      (config.reportDirection ?? chartDirection) === 'reverse')
+      (config.reportDirection ?? chartDirection) === 'reverse', paletteSpacing)
     : CHART_COLORS;
   const colorAt = (index: number) => colors[(report ? reportColors?.indices[index] ?? index : index) % colors.length];
   const stackedReport = report && seriesKeys.length > 1;
@@ -759,11 +760,15 @@ const ChartRendererInner: React.FC<{
     const rings = split ? splitPieData(data) : undefined;
     const parentOrder = rings?.parentOrder ?? data.map((_, i) => i);
     const parentPosition = new Map(parentOrder.map((parent, position) => [parent, position]));
+    const pieColors = rings && report
+      ? getReportChartColors(config.reportPalette ?? chartPalette, parentOrder.length,
+        (config.reportDirection ?? chartDirection) === 'reverse', paletteSpacing)
+      : colors;
     const pieData = parentOrder.map((i, position) => ({
       name: fmtDimVal(String(data[i].x), config.xColumn),
       value: rings?.inner[i] ?? data[i].values[0] ?? 0,
       fill: rings
-        ? colors[Math.round(position * (colors.length - 1) / Math.max(1, parentOrder.length - 1))]
+        ? pieColors[position % pieColors.length]
         : colorAt(i),
     }));
     const outer = split && rings?.outer.map(({ parent, series, value, rank, count }) => {
