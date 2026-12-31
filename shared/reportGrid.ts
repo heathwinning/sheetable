@@ -2,7 +2,7 @@ import type { Slot } from '@puckeditor/core';
 import type { ReportBlocks } from './reportTypes';
 
 export const REPORT_GRID_LIMIT = 6;
-export const REPORT_GRID_CHILD_TYPES = ['Text', 'Image', 'Callout', 'Table', 'Chart'] as const;
+export const REPORT_GRID_CHILD_TYPES = ['Text', 'Image', 'Callout', 'Table', 'Chart', 'Metric'] as const;
 export type ReportGridCell = `cell_${number}_${number}`;
 export type ReportGridMerge = { row: number; column: number; rowSpan: number; columnSpan: number };
 export type ReportGridLayout = { rows: number; columns: number; gap: number; merges: ReportGridMerge[] };

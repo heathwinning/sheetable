@@ -31,6 +31,8 @@ export type ReportTableView = {
   filters: Record<string, string[]>;
 };
 export type ReportTableOptions = { rowLimit?: number; showRowNumbers?: boolean; view?: ReportTableView };
+export const metricAggregates = ['count', 'sum', 'avg', 'min', 'max'] as const;
+export type MetricAggregate = typeof metricAggregates[number];
 
 export type ReportBlocks = {
   Cover: { title: string; subtitle: string; label: string; logo: string; image: string; alt: string; layout: string; focus: string };
@@ -39,6 +41,7 @@ export type ReportBlocks = {
   Callout: { body: string };
   Table: ReportTableOptions & { showTotalRow?: boolean; title: string; table: string; valueScale?: ReportScale; scaleColumn?: string };
   Chart: ReportTableOptions & { title: string; chart: string };
+  Metric: { title: string; table: string; column: string; aggregate: MetricAggregate };
   Grid: ReportGridProps;
   PageBreak: Record<never, never>;
 };
@@ -47,7 +50,7 @@ export type ReportDefinition = { version: 1; data: ReportData };
 export type ReportSheet = ReportSummary & { revision: number; definition: ReportDefinition };
 export type ReportAssetPage = { images: string[]; cursor?: string };
 
-const blockTypes = new Set(['Cover', 'Text', 'Image', 'Callout', 'Table', 'Chart', 'Grid', 'PageBreak']);
+const blockTypes = new Set(['Cover', 'Text', 'Image', 'Callout', 'Table', 'Chart', 'Metric', 'Grid', 'PageBreak']);
 const gridChildTypes: ReadonlySet<string> = new Set(REPORT_GRID_CHILD_TYPES);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -76,6 +79,12 @@ function isBlock(block: unknown, ids: Set<string>, count: { value: number }, nes
   const id = block.props.id;
   if (typeof id !== 'string' || !id || id.length > 120 || ids.has(id)) return false;
   ids.add(id);
+  if (block.type === 'Metric') {
+    const { title, table, column, aggregate } = block.props;
+    return isReportProps(block.props) && typeof title === 'string' && typeof table === 'string'
+      && typeof column === 'string' && typeof aggregate === 'string'
+      && (metricAggregates as readonly string[]).includes(aggregate);
+  }
   if (block.type === 'Table' && block.props.valueScale !== undefined && !isReportScale(block.props.valueScale)) return false;
   if (block.type === 'Table' || block.type === 'Chart') {
     const { view, rowLimit, showRowNumbers, ...props } = block.props;

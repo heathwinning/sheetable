@@ -1,3 +1,5 @@
+import { metricAggregates } from '../shared/reportTypes';
+import { metricValue, reportNumber } from './reportMetric';
 import { fsum } from 'd3-array';
 import { getColumnDisplayFormat } from './columnDisplayFormat';
 import { decodeReportChart, encodeReportChart } from '../shared/reportChart';
@@ -311,6 +313,44 @@ function enableControls(element: HTMLElement | null) {
   };
 }
 
+const metricLabels = { count: 'Row count', sum: 'Sum', avg: 'Average', min: 'Minimum', max: 'Maximum' };
+
+function MetricColumnField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const { state } = useReport();
+  const selected = useReportPuck(({ selectedItem }) => selectedItem);
+  if (selected?.type !== 'Metric' || selected.props.aggregate === 'count') return null;
+  const columns = state.getSchema(selected.props.table)?.columns.filter(numericColumn) ?? [];
+  return (
+    <FieldLabel label="Numeric column">
+      <AutoField field={{ type: 'select', options: [
+        { value: '', label: columns.length ? 'Choose a column' : 'No numeric columns' },
+        ...(value && !columns.some(c => c.name === value) ? [{ value, label: `${value} (missing)` }] : []),
+        ...columns.map(c => ({ value: c.name, label: c.displayName ?? c.name })),
+      ] }} value={value} onChange={onChange} />
+    </FieldLabel>
+  );
+}
+
+function ReportMetric({ title, table, aggregate, column }: ReportBlocks['Metric']) {
+  const { state } = useReport();
+  const result = useSheetRows(state, table ? [table] : []);
+  const schema = state.getSchema(table);
+  if (result.error) return <p data-report-data="error" role="alert">{result.error} <button type="button" onClick={result.retry}>Retry</button></p>;
+  if (result.loading) return <p data-report-data="loading" role="status">Loading {table}…</p>;
+  if (!schema) return <p className="report-placeholder">{table ? `Table “${table}” is unavailable.` : 'Choose a workbook table.'}</p>;
+  const source = schema.columns.find(c => c.name === column && numericColumn(c));
+  if (aggregate !== 'count' && !source) {
+    return <p className="report-placeholder">{column ? `Column “${column}” is unavailable.` : 'Choose a numeric column.'}</p>;
+  }
+  const label = aggregate === 'count' ? table : source?.displayName ?? column;
+  return (
+    <section className="report-metric">
+      <h2>{title || `${metricLabels[aggregate]} · ${label}`}</h2>
+      <strong>{metricValue(state, table, aggregate, source)}</strong>
+    </section>
+  );
+}
+
 function ReportTable({ table, title, showTotalRow, valueScale = 'off', scaleColumn }: ReportBlocks['Table']) {
   const { state } = useReport();
   const result = useSheetRows(state, table ? [table] : []);
@@ -323,9 +363,7 @@ function ReportTable({ table, title, showTotalRow, valueScale = 'off', scaleColu
     && !(column.type === 'list' && column.listOf === 'image'));
   const sourceRows = state.getRows(table);
   const generated = columns.map((column): ReportColumn<Row> & { total?: string } => {
-    const number = numericColumn(column) ? (row: Row) => column.type === 'calculated'
-      ? state.resolveCalculatedValue(table, row, column.name)
-      : row[column.name]?.trim() ? Number(row[column.name]) : undefined : undefined;
+    const number = numericColumn(column) ? reportNumber(state, table, column) : undefined;
     let total;
     if (showTotalRow && number && sourceRows.length) {
       const sum = String(fsum(sourceRows, number));
@@ -475,7 +513,7 @@ const grid: ComponentConfig<ReportBlocks['Grid']> = {
 const config: ReportConfig = {
   categories: {
     editorial: { title: 'Page design', components: ['Cover', 'Text', 'Image', 'Callout', 'Grid', 'PageBreak'] },
-    workbook: { title: 'Workbook data', components: ['Table', 'Chart'] },
+    workbook: { title: 'Workbook data', components: ['Table', 'Chart', 'Metric'] },
   },
   root: {
     defaultProps: { theme: 'editorial', accent: '', chartPalette: defaultReportPalette, chartDirection: 'normal', typography: 'theme', spacing: 'airy', footer: '' },
@@ -571,6 +609,19 @@ const config: ReportConfig = {
       defaultProps: { body: 'Add a finding or a key takeaway.' },
       fields: { body: { type: 'textarea', label: 'Text', contentEditable: true } },
       render: ({ body }) => <aside className="report-callout report-text">{body}</aside>,
+    },
+    Metric: {
+      label: 'Number card',
+      defaultProps: { title: '', table: '', aggregate: 'count', column: '' },
+      resolveData: (data, { trigger, metadata }) => trigger === 'insert' && !data.props.table
+        ? { props: { ...data.props, table: metadata.workbook.tableIds[0] ?? '' } } : data,
+      fields: {
+        title: { type: 'text', label: 'Heading' },
+        table: { type: 'custom', label: 'Workbook table', render: ({ value, onChange }) => <TableField value={value} onChange={onChange} /> },
+        aggregate: { type: 'select', label: 'Calculation', options: metricAggregates.map(value => ({ value, label: metricLabels[value] })) },
+        column: { type: 'custom', render: ({ value, onChange }) => <MetricColumnField value={value} onChange={onChange} /> },
+      },
+      render: props => <ReportMetric {...props} />,
     },
     Table: {
       label: 'Workbook table',

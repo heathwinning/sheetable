@@ -510,3 +510,22 @@
 .report-format-actions { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 8px; }
 .report-column-format input[type="color"] { width: 38px; height: 26px; cursor: pointer; }
 .report-format-total { display: flex; align-items: center; gap: 6px; margin-bottom: 16px; font-size: .875rem; }
+
+.report-metric {
+  container-type: inline-size;
+  break-inside: avoid;
+  padding: 16px 20px;
+  border-top: 3px solid var(--report-accent);
+  background: var(--report-soft);
+}
+.report-paper .report-metric h2 {
+  font: 600 .875rem/1.4 system-ui, sans-serif;
+  letter-spacing: .01em;
+}
+.report-metric strong {
+  display: block;
+  margin-top: 6px;
+  color: var(--report-accent);
+  font: 600 clamp(1.5rem, 12cqi, 3rem)/1.1 var(--report-display);
+  font-variant-numeric: tabular-nums;
+}
