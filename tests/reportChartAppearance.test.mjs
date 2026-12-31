@@ -57,7 +57,10 @@ test('qualitative schemes spread series across classified colours and exclude th
     assert.equal(colors.length, carto[key][11].length - 1, key);
     assert.ok(colors.every(color => color.toLowerCase() !== '#666666'), key);
     assert.deepEqual(getReportChartColors(key, 1), [colors[0]], key);
-    assert.deepEqual(getReportChartColors(key, 3), [colors[0], colors[4], colors[7]], key);
+    assert.deepEqual(getReportChartColors(key, 2), [colors[0], colors.at(-1)], key);
+    assert.deepEqual(getReportChartColors(key, 3), [
+      colors[0], colors[Math.round((colors.length - 1) / 2)], colors.at(-1),
+    ], key);
     for (let count = 1; count <= colors.length; count++) {
       assert.equal(new Set(getReportChartColors(key, count)).size, count, key);
     }

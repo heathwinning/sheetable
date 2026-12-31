@@ -762,7 +762,9 @@ const ChartRendererInner: React.FC<{
     const pieData = parentOrder.map((i, position) => ({
       name: fmtDimVal(String(data[i].x), config.xColumn),
       value: rings?.inner[i] ?? data[i].values[0] ?? 0,
-      fill: rings ? colors[position % colors.length] : colorAt(i),
+      fill: rings
+        ? colors[Math.round(position * (colors.length - 1) / Math.max(1, parentOrder.length - 1))]
+        : colorAt(i),
     }));
     const outer = split && rings?.outer.map(({ parent, series, value, rank, count }) => {
       const position = parentPosition.get(parent);
