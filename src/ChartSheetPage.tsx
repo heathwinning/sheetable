@@ -387,6 +387,47 @@ function ReportPivotTable({ config, colDefs, rowData, totalRow, cumulative }: Pi
 
 // ── Chart Renderer ────────────────────────────────────────────────────────────
 
+interface PieKey {
+  name: string;
+  fill: string;
+}
+
+function SplitPieLegend({ categories, segments, order }: {
+  categories: PieKey[];
+  segments: (PieKey & { parent: number; subcategory: string })[];
+  order: ChartConfig['legendOrder'];
+}) {
+  const width = useChartWidth() ?? 0;
+  const height = useChartHeight() ?? 0;
+  const side = width >= 380 && width >= height * 1.15;
+  const children = group(segments, segment => segment.parent);
+  function ordered<T>(items: T[], label: (item: T) => string) {
+    if (order === 'plot') return items;
+    if (order === 'reverse') return items.toReversed();
+    return items.toSorted((a, b) => label(a).localeCompare(label(b)) * (order === 'desc' ? -1 : 1));
+  }
+  const parents = ordered([...children.keys()], index => categories[index].name);
+  const entry = (color: string, label: string) => (
+    <div className="pie-key-entry"><span style={{ backgroundColor: color }} />{label}</div>
+  );
+  return <Legend
+    layout={side ? 'vertical' : 'horizontal'}
+    align={side ? 'right' : 'center'}
+    verticalAlign={side ? 'middle' : 'bottom'}
+    wrapperStyle={side ? { maxWidth: '38%' } : undefined}
+    content={() => <div className={side ? 'pie-key' : 'pie-key pie-key-bottom'} style={{ maxHeight: side ? height : height * 0.35, flexDirection: side ? 'column' : 'row' }}>
+      {parents.map(index => (
+        <div key={index} className="pie-key-group">
+          {entry(categories[index].fill, categories[index].name)}
+          {ordered(children.get(index)!, item => item.subcategory).map(segment => (
+            <div key={segment.subcategory}>{entry(segment.fill, segment.subcategory)}</div>
+          ))}
+        </div>
+      ))}
+    </div>}
+  />;
+}
+
 function ChartLegend({ labels, order, report }: {
   labels: string[];
   order: ChartConfig['legendOrder'];
@@ -742,6 +783,7 @@ const ChartRendererInner: React.FC<{
       fill: colorAt(i),
     }));
     const outer = split && rings?.outer.map(({ parent, series, value }) => ({
+      parent, subcategory: fmtDimVal(seriesKeys[series], split),
       name: `${pieData[parent].name} → ${fmtDimVal(seriesKeys[series], split)}`,
       value,
       fill: interpolateRgb(pieData[parent].fill, '#fff')(0.12 + 0.48 * series / Math.max(1, seriesKeys.length - 1)),
@@ -751,9 +793,10 @@ const ChartRendererInner: React.FC<{
         <PieChart>
           <Pie {...outline} label={label} labelLine={false} isAnimationActive={false} data={pieData} dataKey="value" nameKey="name" outerRadius={split ? '54%' : '70%'} />
           {outer && <Pie {...outline} label={label} labelLine={false} isAnimationActive={false} data={outer} dataKey="value" nameKey="name"
-            innerRadius="55%" outerRadius="88%" legendType="none" />}
+            innerRadius="55%" outerRadius="88%" />}
           <Tooltip formatter={tooltipFormatter} contentStyle={tooltipStyle} />
-          <ChartLegend labels={pieData.map(entry => entry.name)} order={config.legendOrder} report={report} />
+          {outer ? <SplitPieLegend categories={pieData} segments={outer} order={config.legendOrder} />
+            : <ChartLegend labels={pieData.map(entry => entry.name)} order={config.legendOrder} report={report} />}
         </PieChart>
       </ResponsiveContainer>
     );

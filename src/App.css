@@ -1307,6 +1307,22 @@ body {
 .chart-config-section h3 { margin: 0; font-size: 14px; font-weight: 600; }
 .chart-config-optional,
 .chart-config-hint { color: var(--color-text-muted); font-weight: 400; }
+.pie-key {
+  display: flex;
+  gap: 10px 20px;
+  overflow: auto;
+  padding: 4px 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--report-ink, var(--color-text));
+}
+.pie-key-bottom { flex-wrap: wrap; justify-content: center; }
+.pie-key-group { flex: none; max-width: 100%; }
+.pie-key-group > .pie-key-entry { font-weight: 650; }
+.pie-key-entry { display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.pie-key-entry span { flex: none; width: 11px; height: 11px; border-radius: 2px; }
+.pie-key-group > div + div { padding-left: 14px; }
+
 .chart-config-checkbox { display: flex; align-items: center; gap: 8px; font-size: 14px; }
 .chart-config-hint { margin: 0; font-size: 12px; }
 .chart-config-filters-header {
