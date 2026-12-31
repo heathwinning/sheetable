@@ -10,7 +10,7 @@ import 'react-resizable/css/styles.css';
 import {
   BarChart, Bar, LineChart, Line, AreaChart, Area, PieChart, Pie, Cell,
   ScatterChart, Scatter, XAxis, YAxis, CartesianGrid, Tooltip, Legend,
-  ResponsiveContainer,
+  ResponsiveContainer, useChartWidth, useChartHeight,
 } from 'recharts';
 import { AgGridReact } from 'ag-grid-react';
 import { AllCommunityModule, themeQuartz } from 'ag-grid-community';
@@ -360,6 +360,21 @@ function ReportPivotTable({ config, colDefs, rowData, totalRow }: {
 
 // ── Chart Renderer ────────────────────────────────────────────────────────────
 
+function ReportLegend({ count }: { count: number }) {
+  const width = useChartWidth() ?? 0;
+  const height = useChartHeight() ?? 0;
+  const side = width >= 360 && count * 30 <= height;
+  return <Legend
+    layout={side ? 'vertical' : 'horizontal'}
+    align={side ? 'right' : 'center'}
+    verticalAlign={side ? 'middle' : 'bottom'}
+    iconType="rect"
+    iconSize={22}
+    labelStyle={{ color: 'var(--report-ink)', fontWeight: 600, verticalAlign: 'middle' }}
+    wrapperStyle={side ? { maxWidth: '32%', paddingLeft: 12, lineHeight: '30px', overflowWrap: 'anywhere' } : undefined}
+  />;
+}
+
 const ChartRendererInner: React.FC<{
   config: ChartConfig;
   data: ChartDatum[];
@@ -381,7 +396,7 @@ const ChartRendererInner: React.FC<{
     : CHART_COLORS;
   const colorAt = (index: number) => colors[(report ? reportColors?.indices[index] ?? index : index) % colors.length];
   const stackedReport = report && seriesKeys.length > 1;
-  const legend = <Legend formatter={report ? value => <span style={{ color: 'var(--report-ink)' }}>{value}</span> : undefined} />;
+  const legend = report ? <ReportLegend count={config.type === 'pie' ? data.length : seriesKeys.length} /> : <Legend />;
   const outline = report ? { stroke: 'var(--report-ink)', strokeOpacity: 0.35, strokeWidth: 0.8 } : {};
   if (config.type === 'table') {
     const rowDims = config.tableRows?.length ? config.tableRows : (config.xColumn ? [config.xColumn] : []);
