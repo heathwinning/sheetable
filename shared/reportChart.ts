@@ -42,7 +42,7 @@ export function decodeReportChart(value: string): ChartConfig | undefined {
     rateXStep: span, rollingWindow: smoothing, medianWindow: number, rateSmoothing: smoothing,
     rateSource: oneOf('cumulative-sum'), cumulativeY: boolean, xLabel: string, yLabel: string,
     tableRows: arrayOf(string), tableColumns: arrayOf(string), tableTotalPosition: oneOf('start', 'end', 'none'),
-    tableTotalRow: boolean, tablePercentChange: boolean,
+    tableTotalRow: boolean, tablePercentChange: boolean, tableCumulativePercent: boolean,
     tableSort: v => isRecord(v) && string(v.key) && oneOf('asc', 'desc')(v.dir),
     rowOrder: oneOf('natural', 'label-asc', 'label-desc', 'value-asc', 'value-desc'),
     colOrder: oneOf('natural', 'label-asc', 'label-desc', 'value-asc', 'value-desc'),

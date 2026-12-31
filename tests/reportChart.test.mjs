@@ -146,6 +146,20 @@ test('optional pivot footer setting survives validation and accepts only boolean
   assert.ok(isReportDefinition(definition([block(legacy)])));
 });
 
+test('cumulative percentage setting survives validation and accepts only booleans', () => {
+  for (const tableCumulativePercent of [true, false]) {
+    const config = { ...chart, tableCumulativePercent };
+    const encoded = encodeReportChart(config);
+    assert.deepEqual(decodeReportChart(encoded), config);
+    assert.ok(isReportDefinition(definition([block(encoded)])));
+  }
+  for (const tableCumulativePercent of ['true', 1, null, {}]) {
+    const encoded = encodeReportChart({ ...chart, tableCumulativePercent });
+    assert.equal(decodeReportChart(encoded), undefined);
+    assert.equal(isReportDefinition(definition([block(encoded)])), false);
+  }
+});
+
 test('distinct count aggregation survives report validation', () => {
   const config = { ...chart, aggregate: 'countDistinct' };
   const encoded = encodeReportChart(config);

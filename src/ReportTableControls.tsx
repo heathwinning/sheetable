@@ -196,9 +196,9 @@ export function ReportHeader<T>({ column, rows, source, rowSpan }: {
             event.currentTarget.blur();
           }
         }} /> : <>
-        <button type="button" className="report-column-sort" aria-label={`Sort by ${label}`} onClick={() => update({ ...view, source, filters, sort })}>
+        {column.orderDependent ? label : <button type="button" className="report-column-sort" aria-label={`Sort by ${label}`} onClick={() => update({ ...view, source, filters, sort })}>
           {label}&nbsp;<span aria-hidden>{dir === 'asc' ? '↑' : dir === 'desc' ? '↓' : '↕'}</span>
-        </button>
+        </button>}
         <button type="button" title={`Rename ${name} (clear to reset)`} aria-label={`Rename ${name}`}
           onClick={() => setRenaming(true)}>
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" aria-hidden>
@@ -206,12 +206,12 @@ export function ReportHeader<T>({ column, rows, source, rowSpan }: {
           </svg>
         </button>
       </>}
-      <button type="button" aria-label={`Filter ${label}`} aria-pressed={!!values.length} aria-haspopup="dialog"
+      {!column.orderDependent && <button type="button" aria-label={`Filter ${label}`} aria-pressed={!!values.length} aria-haspopup="dialog"
         onClick={() => setOpen(true)}>
         <svg width="14" height="14" viewBox="0 0 16 16" fill={values.length ? 'currentColor' : 'none'} stroke="currentColor" strokeLinejoin="round" strokeWidth="1.5" aria-hidden>
           <path d="M1 2h14L9.5 8v5l-3 1V8Z" />
         </svg>
-      </button>
+      </button>}
       <button type="button" title={`Format ${name}`} aria-label={`Format ${name}`} aria-haspopup="dialog"
         aria-pressed={!!column.format && column.format.type !== 'off'} onClick={() => setFormatOpen(true)}>
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden>

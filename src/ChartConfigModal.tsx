@@ -183,6 +183,7 @@ function chartValidation(draft: ChartConfig, paths: ReturnType<ChartConfigFields
   const saveable = canSave ? {
     ...draft,
     tablePercentChange: showComparison ? draft.tablePercentChange : undefined,
+    tableCumulativePercent: isTableType ? draft.tableCumulativePercent : undefined,
   } : undefined;
   return {
     isTableType, hasAxes, yTransform, isRolling, usesRateAxis, rollingWindow, rateXAxisKind, invalidRate,
@@ -375,6 +376,23 @@ function ChartConfigEditor(props: ChartConfigModalProps | ReportChartConfigProps
               onChange={(dims, sorts) => setDraft(d => ({ ...d, tableColumns: dims, tableColDimSort: sorts }))}
             />
           </div>
+          {isTableType && (
+            <div className="chart-config-field">
+              <label className="chart-config-checkbox">
+                <input
+                  type="checkbox"
+                  checked={draft.tableCumulativePercent ?? false}
+                  onChange={e => set('tableCumulativePercent', e.target.checked)}
+                />
+                Show cumulative %
+              </label>
+              {draft.tableCumulativePercent && (
+                <p className="chart-config-hint">
+                  Shows the running percentage down visible rows in each column. Percentages update when rows are sorted.
+                </p>
+              )}
+            </div>
+          )}
           {showComparison && (
             <div className="chart-config-field">
               <label className="chart-config-checkbox">

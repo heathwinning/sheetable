@@ -143,6 +143,8 @@ export interface ChartConfig {
   tableTotalRow?: boolean;
   /** Compare adjacent first-dimension column totals in ascending order. */
   tablePercentChange?: boolean;
+  /** Show the running share down visible rows in each column, following the displayed row order. */
+  tableCumulativePercent?: boolean;
   tableSort?: { key: string; dir: 'asc' | 'desc' };
   /** @deprecated use tableRowDimSort for per-dimension control */
   rowOrder?: 'natural' | 'label-asc' | 'label-desc' | 'value-asc' | 'value-desc';

@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react';
-import { group } from 'd3-array';
+import { cumsum, group } from 'd3-array';
 import { utcTicks } from 'd3-time';
 import { parseISO } from 'date-fns/parseISO';
 import { useSheetRows } from './useSheetRows';
@@ -56,22 +56,40 @@ function fmtDimVal(val: string, dim: string): string {
 
 // ── Chart renderer ───────────────────────────────────────────────────────────
 
-const percentFormat = new Intl.NumberFormat(undefined, {
-  style: 'percent', signDisplay: 'exceptZero', minimumFractionDigits: 1, maximumFractionDigits: 1,
-});
+const percentOptions = { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 } as const;
+const percentFormat = new Intl.NumberFormat(undefined, percentOptions);
+const changeFormat = new Intl.NumberFormat(undefined, { ...percentOptions, signDisplay: 'exceptZero' });
 
-function formatChange(value: unknown) {
-  return typeof value === 'number' ? percentFormat.format(value) : '—';
+function formatPercent(value: unknown, change: boolean) {
+  return typeof value === 'number' ? (change ? changeFormat : percentFormat).format(value) : '—';
 }
 
 // ── Pivot Table Grid ──────────────────────────────────────────────────────────
 
-const PivotTableGrid: React.FC<{
+type PivotRow = Record<string, unknown>;
+type PivotProps = {
   config: ChartConfig;
   colDefs: (ColDef | ColGroupDef)[];
-  rowData: Record<string, unknown>[];
-  totalRow?: Record<string, unknown>;
-}> = ({ colDefs, rowData, totalRow }) => {
+  rowData: PivotRow[];
+  totalRow?: PivotRow;
+  cumulative: Map<string, string>;
+};
+
+// Always run after the view has selected and ordered its rows. The footer
+// summarizes the result and never contributes a second copy of the values.
+function updateCumulative(rows: PivotRow[], cumulative: Map<string, string>, footer?: PivotRow) {
+  for (const [field, source] of cumulative) {
+    const running = cumsum(rows, row => Number(row[source] ?? 0));
+    const total = running[running.length - 1];
+    running.forEach((sum, i) => {
+      const share = sum / total;
+      rows[i][field] = Number.isFinite(share) ? share : null;
+    });
+    if (footer) footer[field] = total && Number.isFinite(total) ? 1 : null;
+  }
+}
+
+const PivotTableGrid: React.FC<PivotProps> = ({ colDefs, rowData, totalRow, cumulative }) => {
   const [pivotCellStats, setPivotCellStats] = useState<SelectionStats | null>(null);
   const pivotGridRef = useRef<AgGridReact>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -249,6 +267,12 @@ const PivotTableGrid: React.FC<{
         pinnedBottomRowData={totalRow ? [totalRow] : []}
         defaultColDef={defaultColDef}
         getRowStyle={params => params.node.rowPinned === 'bottom' ? { background: 'var(--color-surface-2)', fontWeight: 600 } : undefined}
+        postSortRows={cumulative.size ? ({ nodes }) => {
+          updateCumulative(nodes.map(node => node.data!), cumulative, totalRow);
+        } : undefined}
+        onModelUpdated={cumulative.size ? ({ api }) => {
+          api.refreshCells({ columns: [...cumulative.keys()] });
+        } : undefined}
         suppressColumnVirtualisation
         onFirstDataRendered={e => {
           e.api.autoSizeAllColumns();
@@ -265,12 +289,7 @@ const PivotTableGrid: React.FC<{
   );
 };
 
-function ReportPivotTable({ config, colDefs, rowData, totalRow }: {
-  config: ChartConfig;
-  colDefs: (ColDef | ColGroupDef)[];
-  rowData: Record<string, unknown>[];
-  totalRow?: Record<string, unknown>;
-}) {
+function ReportPivotTable({ config, colDefs, rowData, totalRow, cumulative }: PivotProps) {
   const source = JSON.stringify([config.id, config.table, config.tableRows, config.tableColumns]);
   const { view, rowLimit, showRowNumbers } = useTableView(source);
   type Column = ReportColumn<Record<string, unknown>>;
@@ -287,10 +306,10 @@ function ReportPivotTable({ config, colDefs, rowData, totalRow }: {
     const field = column.field;
     const label = column.headerName ?? '';
     const numeric = column.type === 'numericColumn';
-    const keyPath = column.context?.reportHeaderPath ?? [...path, label];
+    const keyPath = [...path, ...(column.context?.reportHeaderPath ?? [label])];
     const fieldType = numeric ? field.replace(/_\d+$/, '') : field;
     let key = JSON.stringify([fieldType, ...keyPath]);
-    // A flat value column is the same column with or without its % change neighbour.
+    // A flat value column is the same column with or without neighbouring percentages.
     // Preserve the older grouped key if it already carries a sort, filter, format, label or custom order.
     if (fieldType === '_col' && !path.length) {
       const grouped = JSON.stringify([fieldType, label, 'Total']);
@@ -299,14 +318,15 @@ function ReportPivotTable({ config, colDefs, rowData, totalRow }: {
         ? grouped : JSON.stringify([fieldType, label]);
     }
     const isTotal = fieldType === '_total' || fieldType === '_subtotal';
+    const percentage = fieldType === '_change' || fieldType === '_cumulative';
     const legacy = numeric && (!isTotal || config.reportScaleTotals)
-      ? fieldType === '_change' ? config.reportPercentScale : config.reportValueScale
+      ? percentage ? config.reportPercentScale : config.reportValueScale
       : undefined;
     const header: Column = {
-      key, label, description: fieldType === '_change' ? keyPath.join(' · ') : [...path, label].join(' · '),
-      percentage: fieldType === '_change', hasTotal: !!totalRow,
+      key, label, description: percentage ? keyPath.join(' · ') : [...path, label].join(' · '),
+      orderDependent: cumulative.has(field), percentage, hasTotal: !!totalRow,
       format: columnFormat(view, key, legacy, config.reportScaleTotals),
-      display: row => field.startsWith('_change_') ? formatChange(row[field])
+      display: row => percentage ? formatPercent(row[field], fieldType === '_change')
         : typeof row[field] === 'number' ? formatValue(row[field], config) : String(row[field] ?? ''),
       number: numeric ? row => typeof row[field] === 'number' ? row[field] : undefined : undefined,
     };
@@ -326,8 +346,11 @@ function ReportPivotTable({ config, colDefs, rowData, totalRow }: {
     const showPeriod = view?.columnOrder?.length && column.percentage && !column.groups.length;
     row.push({ colSpan: 1, column: showPeriod && column.description ? { ...column, label: column.description } : column });
   });
-  const visible = reportTableRows(rowData, columns, view, rowLimit);
-  const footer = totalRow && visible.length !== rowData.length ? { ...totalRow, _dim_0: 'Total (all)' } : totalRow;
+  const ordered = reportTableRows(rowData, columns, view, rowLimit);
+  const visible = cumulative.size ? ordered.map(row => ({ ...row })) : ordered;
+  const footer = totalRow && { ...totalRow };
+  if (footer && visible.length !== rowData.length) footer._dim_0 = 'Total (all)';
+  updateCumulative(visible, cumulative, footer);
   const rows = footer ? [...visible, footer] : visible;
   const cells = columns.map(column => ({ ...column, style: columnStyle(visible, column, footer) }));
 
@@ -533,7 +556,7 @@ const ChartRendererInner: React.FC<{
             headerName: '% change', field: comparison.field, type: 'numericColumn', sortable: true,
             context: leaf ? { reportHeaderPath: [headerName, '% change'] } : undefined,
             headerTooltip: `Change from ${fmtDimVal(comparison.previous, colDims[0])}`,
-            valueFormatter: p => formatChange(p.value), initialWidth: 100, cellStyle: subtotalCellStyle,
+            valueFormatter: p => formatPercent(p.value, true), initialWidth: 100, cellStyle: subtotalCellStyle,
           });
         }
         if (leaf) return summary;
@@ -569,12 +592,27 @@ const ChartRendererInner: React.FC<{
 
     const totalColDef = { headerName: 'Total', field: '_total', sortable: true, type: 'numericColumn', valueFormatter, cellStyle: totalCellStyle } as ColDef;
 
-    const colDefs: (ColDef | ColGroupDef)[] = [
-      ...dimColDefs,
+    const cumulative = new Map<string, string>();
+    const withCumulative = (column: ColDef | ColGroupDef): (ColDef | ColGroupDef)[] => {
+      if ('children' in column) return [{ ...column, children: column.children.flatMap(withCumulative) }];
+      const source = column.field;
+      if (!source || source.startsWith('_change_') || (!hasColDims && source === '_total')) return [column];
+      const field = `_cumulative_${cumulative.size}`;
+      cumulative.set(field, source);
+      return [column, {
+        headerName: 'Cumulative %', field, type: 'numericColumn', sortable: false,
+        context: { reportHeaderPath: [column.headerName, 'Cumulative %'] },
+        headerTooltip: `Running share of ${column.headerName} in displayed row order`,
+        valueFormatter: p => formatPercent(p.value, false), initialWidth: 125, cellStyle: subtotalCellStyle,
+      }];
+    };
+    const measures: (ColDef | ColGroupDef)[] = [
       ...(showTotalColumns && config.tableTotalPosition === 'start' ? [totalColDef] : []),
       ...valueColDefs,
       ...(showTotalColumns && config.tableTotalPosition !== 'start' ? [totalColDef] : []),
     ];
+
+    const colDefs = [...dimColDefs, ...(config.tableCumulativePercent ? measures.flatMap(withCumulative) : measures)];
 
     // Use the same calculation for individual rows and the all-rows footer.
     const columnKeys = pivot.colKeys.map(ck => ck.join('\0'));
@@ -601,8 +639,8 @@ const ChartRendererInner: React.FC<{
     const totalRow = showPivotTotalRow(config) ? buildRow() : undefined;
 
     return report
-      ? <ReportPivotTable config={config} colDefs={colDefs} rowData={rowData} totalRow={totalRow} />
-      : <PivotTableGrid config={config} colDefs={colDefs} rowData={rowData} totalRow={totalRow} />;
+      ? <ReportPivotTable config={config} colDefs={colDefs} rowData={rowData} totalRow={totalRow} cumulative={cumulative} />
+      : <PivotTableGrid config={config} colDefs={colDefs} rowData={rowData} totalRow={totalRow} cumulative={cumulative} />;
   }
 
   const transform = getChartYTransform(config);

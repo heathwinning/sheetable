@@ -8,6 +8,7 @@ export type ReportColumn<T> = {
   format?: ReportColumnFormat;
   hasTotal?: boolean;
   percentage?: boolean;
+  orderDependent?: boolean;
   display: (row: T) => string;
   number?: (row: T) => number | undefined;
 };
@@ -30,6 +31,7 @@ function applyTableView<T>(rows: T[], columns: ReportColumn<T>[], view?: ReportT
   if (!view) return rows;
   let result = rows;
   for (const column of columns) {
+    if (column.orderDependent) continue;
     const values = view.filters[column.key];
     if (!Array.isArray(values) || !values.length) continue;
     const selected = new Set(values);
@@ -37,7 +39,7 @@ function applyTableView<T>(rows: T[], columns: ReportColumn<T>[], view?: ReportT
   }
   const sort = view.sort;
   const column = sort && columns.find(c => c.key === sort.key);
-  if (!column || !sort) return result;
+  if (!column || column.orderDependent || !sort) return result;
   const direction = sort.dir === 'asc' ? 1 : -1;
   return result.toSorted((a, b) => {
     if (!column.number) return direction * order.compare(column.display(a), column.display(b));

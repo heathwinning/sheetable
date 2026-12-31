@@ -293,3 +293,52 @@ test('limited distinct counts retain the full union in the footer without total 
   }, React.createElement(ReportChart, { config, state: stateFor(rows) })));
   assert.deepEqual(bodyRows(html), [['A', '1', '1'], ['Total (all)', '2', '1']]);
 });
+
+const share = new Intl.NumberFormat(undefined, { style: 'percent', minimumFractionDigits: 1 }).format;
+
+test('cumulative shares follow displayed row order separately for each column and total', () => {
+  const html = render([
+    { item: 'A', year: '2023', amount: '30' },
+    { item: 'B', year: '2024', amount: '60' },
+    { item: 'C', year: '2023', amount: '10' },
+  ], { tableCumulativePercent: true, rowOrder: 'label-desc' });
+  assert.equal((html.match(/Cumulative %/g) ?? []).length, 3);
+  assert.doesNotMatch(html, /% change/);
+  assert.deepEqual(bodyRows(html), [
+    ['C', '10', share(.25), '', share(0), '10', share(.1)],
+    ['B', '', share(.25), '60', share(1), '60', share(.7)],
+    ['A', '30', share(1), '', share(1), '30', share(1)],
+    ['Total', '40', share(1), '60', share(1), '100', share(1)],
+  ]);
+});
+
+test('cumulative shares recalculate after report sorting, filters and limits without column groups', () => {
+  const config = chart({ tableColumns: [], tableCumulativePercent: true, tableTotalPosition: 'none', tableTotalRow: true });
+  const source = JSON.stringify([config.id, config.table, config.tableRows, config.tableColumns]);
+  const rows = ['10', '20', '30', '40'].map((amount, i) => ({ item: 'ABCD'[i], amount }));
+  const sorted = dir => {
+    const view = { source, sort: { key: JSON.stringify(['_val', 'Amount']), dir },
+      filters: { [JSON.stringify(['_dim_0', 'Item'])]: ['A', 'B', 'C'] } };
+    return bodyRows(renderToStaticMarkup(React.createElement(TableContext.Provider, { value: { view, rowLimit: 2 } },
+      React.createElement(ReportChart, { config, state: stateFor(rows) }))));
+  };
+  assert.deepEqual(sorted('asc'), [
+    ['A', '10', share(1 / 3)], ['B', '20', share(1)], ['Total (all)', '100', share(1)],
+  ]);
+  assert.deepEqual(sorted('desc'), [
+    ['C', '30', share(.6)], ['B', '20', share(1)], ['Total (all)', '100', share(1)],
+  ]);
+});
+
+test('nested cumulative percentages handle zero columns and coexist with % change', () => {
+  const html = render([
+    { item: 'A', year: '2023', region: 'East', amount: '10' },
+    { item: 'A', year: '2024', region: 'East', amount: '0' },
+    { item: 'B', year: '2023', region: 'East', amount: '30' },
+  ], { tableColumns: ['year', 'region'], tableCumulativePercent: true, tablePercentChange: true,
+    tableTotalPosition: 'none', valueFormat: '{value} kg' });
+  assert.deepEqual(bodyRows(html), [
+    ['A', '10 kg', share(.25), '0 kg', '—', formatPercent(-1)],
+    ['B', '30 kg', share(1), '', '—', '—'],
+  ]);
+});
