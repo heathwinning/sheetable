@@ -16,6 +16,7 @@ export const DATE_FEATURES: { value: DateFeature; label: string; description?: s
   { value: 'quarter', label: 'Quarter' },
   { value: 'yearmonth', label: 'Year-Month' },
   { value: 'month', label: 'Month name' },
+  { value: 'monthshort', label: 'Month name short' },
   { value: 'monthnum', label: 'Month number' },
   { value: 'week', label: 'Week of year', description: 'Sunday-start calendar weeks. Week 1 contains January 1.' },
   { value: 'weekofmonth', label: 'Week of month', description: 'Sunday-start calendar weeks (1–6). Week 1 contains the first day of the month.' },
@@ -79,6 +80,7 @@ export function applyDateFeature(raw: string, feature: DateFeature): string | nu
     case 'quarter': return `Q${Math.ceil((date.getMonth() + 1) / 3)}`;
     case 'yearmonth': return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-01`;
     case 'month': return MONTH_NAME_FORMAT.format(date);
+    case 'monthshort': return new Intl.DateTimeFormat(undefined, { month: 'short' }).format(date);
     case 'monthnum': return date.getMonth() + 1;
     case 'week': return differenceInCalendarWeeks(date, startOfYear(date), { weekStartsOn: 0 }) + 1;
     case 'weekofmonth': return getWeekOfMonth(date, { weekStartsOn: 0 });
