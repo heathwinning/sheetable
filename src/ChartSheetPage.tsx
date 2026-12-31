@@ -1,5 +1,6 @@
 import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { cumsum, group } from 'd3-array';
+import { interpolateRgb } from 'd3-interpolate';
 import { utcTicks } from 'd3-time';
 import { parseISO } from 'date-fns/parseISO';
 import { useSheetRows } from './useSheetRows';
@@ -8,7 +9,7 @@ import GridLayout, { WidthProvider } from 'react-grid-layout/legacy';
 import 'react-grid-layout/css/styles.css';
 import 'react-resizable/css/styles.css';
 import {
-  BarChart, Bar, LineChart, Line, AreaChart, Area, PieChart, Pie, Cell,
+  BarChart, Bar, LineChart, Line, AreaChart, Area, PieChart, Pie,
   ScatterChart, Scatter, XAxis, YAxis, CartesianGrid, Tooltip, Legend, type LegendPayload,
   ResponsiveContainer, useChartWidth, useChartHeight,
 } from 'recharts';
@@ -21,7 +22,7 @@ import type { SelectionStats } from './SelectionSumBar';
 import type { UseAppStateReturn } from './useAppState';
 import type { ChartConfig, ChartLayoutItem, Row } from './types';
 import { applyChartValueFormat } from './chartFormat';
-import { showPivotTotalRow, buildPivotTable, buildPlotData, pivotPercentChange, dimSortKey, getChartRollingWindow, getChartYTransform, getReportColorIndices, type ChartDatum } from './chartData';
+import { showPivotTotalRow, buildPivotTable, buildPlotData, splitPieData, pivotPercentChange, dimSortKey, getChartRollingWindow, getChartYTransform, getReportColorIndices, type ChartDatum } from './chartData';
 import { newChart } from './newChart';
 import { ChartConfigModal } from './ChartConfigModal';
 import { ReportColumnOrder, ReportHeader } from './ReportTableControls';
@@ -719,17 +720,24 @@ const ChartRendererInner: React.FC<{
   };
 
   if (config.type === 'pie') {
+    const split = config.groupBy;
+    const rings = split ? splitPieData(data) : undefined;
     const pieData = data.map((d, i) => ({
-      name: monthDay ? formatMonthDay(d.x) : String(d.x ?? ''),
-      value: d.values[0] ?? 0,
+      name: fmtDimVal(String(d.x), config.xColumn),
+      value: rings?.inner[i] ?? d.values[0] ?? 0,
       fill: colorAt(i),
+    }));
+    const outer = split && rings?.outer.map(({ parent, series, value }) => ({
+      name: `${pieData[parent].name} → ${fmtDimVal(seriesKeys[series], split)}`,
+      value,
+      fill: interpolateRgb(pieData[parent].fill, '#fff')(0.12 + 0.48 * series / Math.max(1, seriesKeys.length - 1)),
     }));
     return (
       <ResponsiveContainer width="100%" height="100%">
         <PieChart>
-          <Pie {...outline} isAnimationActive={false} data={pieData} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius="70%">
-            {pieData.map((entry, i) => <Cell key={i} fill={entry.fill} />)}
-          </Pie>
+          <Pie {...outline} isAnimationActive={false} data={pieData} dataKey="value" nameKey="name" outerRadius={split ? '54%' : '70%'} />
+          {outer && <Pie {...outline} isAnimationActive={false} data={outer} dataKey="value" nameKey="name"
+            innerRadius="55%" outerRadius="88%" legendType="none" />}
           <Tooltip formatter={tooltipFormatter} contentStyle={tooltipStyle} />
           <ChartLegend labels={pieData.map(entry => entry.name)} order={config.legendOrder} report={report} />
         </PieChart>

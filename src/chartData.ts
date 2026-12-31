@@ -1,4 +1,4 @@
-import { bisector, cumsum, extent, pairs } from 'd3-array';
+import { bisector, cumsum, extent, pairs, sum } from 'd3-array';
 import { millisecondsInDay, millisecondsInHour, millisecondsInMinute, millisecondsInSecond, millisecondsInWeek } from 'date-fns/constants';
 import { parseISO } from 'date-fns/parseISO';
 import { isLeapYear } from 'date-fns/isLeapYear';
@@ -57,6 +57,18 @@ function aggregateValue(group: Aggregate | undefined, kind: AggregateFunc): numb
 export interface ChartDatum {
   x: string | number;
   values: (number | null)[];
+}
+
+// Keep each parent's children contiguous so both pies share angular boundaries.
+export function splitPieData(data: ChartDatum[]) {
+  const outer: { parent: number; series: number; value: number }[] = [];
+  const inner = data.map(({ values }, parent) => {
+    const children = values.flatMap((value, series) =>
+      value !== null && value > 0 && Number.isFinite(value) ? [{ parent, series, value }] : []);
+    for (const child of children) outer.push(child);
+    return sum(children, slice => slice.value);
+  });
+  return { inner, outer };
 }
 
 // Report colors follow the full source domain, while the plotted order remains

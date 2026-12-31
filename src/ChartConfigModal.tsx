@@ -227,7 +227,7 @@ function ChartConfigEditor(props: ChartConfigModalProps | ReportChartConfigProps
     : RATE_AGGREGATE_OPTIONS.find(option => option.value === draft.aggregate)?.label;
   const showValueFormat = usesRateAxis || draft.aggregate === 'count' || (needsYCol && !!draft.yColumn);
   const valueFormat = chartFormatForEditing(draft);
-  const xColumnLabel = hasAxes ? 'X column' : 'Slice column';
+  const xColumnLabel = hasAxes ? 'X column' : draft.type === 'pie' ? 'Slice categories' : 'Slice column';
   const yColumnLabel = hasAxes ? 'Y column' : 'Value column';
 
   const setDraft = (update: ChartConfig | ((previous: ChartConfig) => ChartConfig)) => {
@@ -515,16 +515,16 @@ function ChartConfigEditor(props: ChartConfigModalProps | ReportChartConfigProps
           </div>
         )}
       </section>
-      {canGroup && (
+      {(canGroup || draft.type === 'pie') && (
         <section className="chart-config-section" aria-labelledby={id + '-series'}>
-          <h3 id={id + '-series'}>Series</h3>
+          <h3 id={id + '-series'}>{draft.type === 'pie' ? 'Outer ring' : 'Series'}</h3>
           <div className="chart-config-pair">
             <div className="chart-config-field">
-              <div className="app-dialog-label">Group by <span className="chart-config-optional">(optional)</span></div>
+              <div className="app-dialog-label">{draft.type === 'pie' ? 'Split slices by' : 'Group by'} <span className="chart-config-optional">(optional)</span></div>
               <ColumnExpressionSelect
                 columns={allPaths}
                 value={draft.groupBy ?? ''}
-                label="Group by"
+                label={draft.type === 'pie' ? 'Split slices by' : 'Group by'}
                 placeholder="None"
                 onChange={expression => {
                   const groupBy = expression || undefined;
@@ -533,8 +533,12 @@ function ChartConfigEditor(props: ChartConfigModalProps | ReportChartConfigProps
                 }}
               />
             </div>
-            {draft.groupBy && legendOrder}
+            {canGroup && draft.groupBy && legendOrder}
           </div>
+          {draft.type === 'pie' && <p className="chart-config-hint">Split each category into segments in an outer ring. Leave empty for a single pie.</p>}
+          {draft.type === 'pie' && draft.groupBy && ['avg', 'min', 'max'].includes(draft.aggregate) && (
+            <p className="chart-config-hint">Each inner slice is the sum of its outer segment values.</p>
+          )}
           {canStack && (
             <label className="chart-config-checkbox">
               <input

@@ -7,7 +7,7 @@ const server = await createServer({
   optimizeDeps: { noDiscovery: true }, appType: 'custom',
 });
 after(() => server.close());
-const { buildPlotData, getReportColorIndices } = await server.ssrLoadModule('/src/chartData.ts');
+const { buildPlotData, getReportColorIndices, splitPieData } = await server.ssrLoadModule('/src/chartData.ts');
 const resolve = (_table, row, path) => row[path] ?? '';
 const config = { id: 'chart', title: '', type: 'bar', table: 'events',
   xColumn: 'category', yColumn: 'value', aggregate: 'sum', groupBy: 'group' };
@@ -53,4 +53,25 @@ test('date expressions use the same extraction as aggregation', () => {
 test('ungrouped reports use a single color', () => {
   const result = plotColors({ ...config, groupBy: undefined }, rows, rows);
   assert.deepEqual(result.colors, { indices: [0], count: 1 });
+});
+
+test('split pies keep repeated and sparse subcategories under their parent slices', () => {
+  const source = [...rows, { ...rows[1], group: 'West' }, rows[0]];
+  const { plot } = plotColors({ ...config, type: 'pie' }, source, source);
+  assert.deepEqual(plot.seriesKeys, ['West', 'East', 'North']);
+  assert.deepEqual(splitPieData(plot.data), {
+    inner: [2, 4, 3],
+    outer: [
+      { parent: 0, series: 0, value: 2 },
+      { parent: 1, series: 0, value: 2 },
+      { parent: 1, series: 1, value: 2 },
+      { parent: 2, series: 2, value: 3 },
+    ],
+  });
+});
+
+test('split pie totals include only drawable segments and preserve parent indices', () => {
+  assert.deepEqual(splitPieData([{ x: 'A', values: [0, null] }, { x: 'B', values: [-2, 5] }]), {
+    inner: [0, 5], outer: [{ parent: 1, series: 1, value: 5 }],
+  });
 });
