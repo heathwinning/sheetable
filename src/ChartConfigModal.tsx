@@ -421,6 +421,18 @@ function ChartConfigEditor(props: ChartConfigModalProps | ReportChartConfigProps
               </div>
             )}
           </div>
+          {draft.type === 'pie' && <>
+            <label className="chart-config-checkbox">
+              <input type="checkbox" checked={!!draft.showPieValue}
+                onChange={event => set('showPieValue', event.target.checked || undefined)} />
+              Show value
+            </label>
+            <label className="chart-config-checkbox">
+              <input type="checkbox" checked={!!draft.showPiePercentage}
+                onChange={event => set('showPiePercentage', event.target.checked || undefined)} />
+              Show percentage
+            </label>
+          </>}
         </section>
       )}
       <section className="chart-config-section" aria-labelledby={id + '-vertical'}>

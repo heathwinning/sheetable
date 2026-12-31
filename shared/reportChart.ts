@@ -47,7 +47,7 @@ export function decodeReportChart(value: string): ChartConfig | undefined {
     || !(chart.type === 'table' && chart.aggregate === 'countDistinct' && chart.yColumn
       || oneOf('sum', 'count', 'avg', 'min', 'max', 'none')(chart.aggregate))) return undefined;
   const valid = optional(chart, {
-    groupBy: string, legendOrder: oneOf('plot', 'reverse', 'desc'),
+    groupBy: string, legendOrder: oneOf('plot', 'reverse', 'desc'), showPieValue: boolean, showPiePercentage: boolean,
     yTransform: oneOf('cumulative', 'rate', 'rolling', 'median'),
     rateXStep: span, rollingWindow: smoothing, medianWindow: number, rateSmoothing: smoothing,
     rateSource: oneOf('cumulative-sum'), cumulativeY: boolean, xLabel: string, yLabel: string,

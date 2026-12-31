@@ -45,6 +45,22 @@ test('legend order round trips through report validation', () => {
   }
 });
 
+test('pie labels survive report validation and accept only booleans', () => {
+  for (const setting of ['showPieValue', 'showPiePercentage']) {
+    for (const value of [true, false]) {
+      const config = { ...chart, type: 'pie', [setting]: value };
+      const encoded = encodeReportChart(config);
+      assert.deepEqual(decodeReportChart(encoded), config);
+      assert.ok(isReportDefinition(definition([block(encoded)])));
+    }
+    for (const value of ['true', 1, null, {}]) {
+      const encoded = encodeReportChart({ ...chart, type: 'pie', [setting]: value });
+      assert.equal(decodeReportChart(encoded), undefined);
+      assert.equal(isReportDefinition(definition([block(encoded)])), false);
+    }
+  }
+});
+
 test('legacy ranking properties do not invalidate embedded charts', () => {
   for (const tableChangeRanking of [{ order: 'magnitude', limit: 5 }, { order: 'unknown' }]) {
     const encoded = encodeReportChart({ ...chart, tableChangeRanking });

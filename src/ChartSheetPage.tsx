@@ -1,5 +1,6 @@
 import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { cumsum, group } from 'd3-array';
+import tinycolor from 'tinycolor2';
 import { interpolateRgb } from 'd3-interpolate';
 import { utcTicks } from 'd3-time';
 import { parseISO } from 'date-fns/parseISO';
@@ -9,7 +10,7 @@ import GridLayout, { WidthProvider } from 'react-grid-layout/legacy';
 import 'react-grid-layout/css/styles.css';
 import 'react-resizable/css/styles.css';
 import {
-  BarChart, Bar, LineChart, Line, AreaChart, Area, PieChart, Pie,
+  BarChart, Bar, LineChart, Line, AreaChart, Area, PieChart, Pie, Label, type PieLabelRenderProps,
   ScatterChart, Scatter, XAxis, YAxis, CartesianGrid, Tooltip, Legend, type LegendPayload,
   ResponsiveContainer, useChartWidth, useChartHeight,
 } from 'recharts';
@@ -720,6 +721,19 @@ const ChartRendererInner: React.FC<{
   };
 
   if (config.type === 'pie') {
+    const label = config.showPieValue || config.showPiePercentage ? (slice: PieLabelRenderProps) => {
+      const { value, percent, fill } = slice;
+      if (!percent || value <= 0) return null;
+      const viewBox = { ...slice, clockWise: slice.endAngle < slice.startAngle };
+      const color = tinycolor.mostReadable(fill ?? '', ['#111', '#fff']).toHexString();
+      const offset = config.showPieValue && config.showPiePercentage ? 7 : 0;
+      return (
+        <g fontSize={12} fontWeight={600} pointerEvents="none">
+          {config.showPieValue && <Label viewBox={viewBox} position="inside" dy={-offset} fill={color} value={formatValue(value, config)} />}
+          {config.showPiePercentage && <Label viewBox={viewBox} position="inside" dy={offset} fill={color} value={percentFormat.format(percent)} />}
+        </g>
+      );
+    } : false;
     const split = config.groupBy;
     const rings = split ? splitPieData(data) : undefined;
     const pieData = data.map((d, i) => ({
@@ -735,8 +749,8 @@ const ChartRendererInner: React.FC<{
     return (
       <ResponsiveContainer width="100%" height="100%">
         <PieChart>
-          <Pie {...outline} isAnimationActive={false} data={pieData} dataKey="value" nameKey="name" outerRadius={split ? '54%' : '70%'} />
-          {outer && <Pie {...outline} isAnimationActive={false} data={outer} dataKey="value" nameKey="name"
+          <Pie {...outline} label={label} labelLine={false} isAnimationActive={false} data={pieData} dataKey="value" nameKey="name" outerRadius={split ? '54%' : '70%'} />
+          {outer && <Pie {...outline} label={label} labelLine={false} isAnimationActive={false} data={outer} dataKey="value" nameKey="name"
             innerRadius="55%" outerRadius="88%" legendType="none" />}
           <Tooltip formatter={tooltipFormatter} contentStyle={tooltipStyle} />
           <ChartLegend labels={pieData.map(entry => entry.name)} order={config.legendOrder} report={report} />

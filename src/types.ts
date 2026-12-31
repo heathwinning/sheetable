@@ -122,6 +122,9 @@ export interface ChartConfig {
   yColumn: string;
   groupBy?: string;
   legendOrder?: 'plot' | 'reverse' | 'desc';
+  /** Show values and percentages on pie slices. */
+  showPieValue?: boolean;
+  showPiePercentage?: boolean;
   aggregate: AggregateFunc;
   yTransform?: 'cumulative' | 'rate' | 'rolling' | 'median';
   rateXStep?: ChartRateSpan;
