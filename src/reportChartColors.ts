@@ -3,7 +3,7 @@ import { scaleDiverging } from 'd3-scale';
 import type { ReportColumnFormat, ReportTableView } from '../shared/reportTypes';
 import type { ReportColumn } from './reportTableView';
 import * as carto from 'cartocolor';
-import { interpolateRgb, piecewise } from 'd3-interpolate';
+import { interpolateRgb, interpolateRound, piecewise } from 'd3-interpolate';
 import tinycolor from 'tinycolor2';
 import { defaultReportPalette, isReportPalette, reportPalettes, type ReportPalette } from '../shared/reportPalettes';
 import type { ReportScale } from './types';
@@ -39,7 +39,13 @@ function preparePalette(palette: ReportPalette) {
     // CARTO appends grey for unclassified values. Categories can be
     // adjusted independently since their brightness doesn't encode order.
     const colors = scheme[11].slice(0, -1).map(color => onPaper([color])[0]);
-    return (count: number) => colors.slice(0, count);
+    // Space categories around the palette so similar ends (e.g. Prism's
+    // purples) don't always appear together. Keep the original swatches.
+    const index = interpolateRound(0, colors.length);
+    return (count: number) => {
+      const length = Math.min(count, colors.length);
+      return Array.from({ length }, (_, i) => colors[index(i / length)]);
+    };
   }
   const stops = onPaper([...scheme[7]]);
   if (!scheme.tags.includes('diverging') && contrast(stops[0]) < contrast(stops[6])) {

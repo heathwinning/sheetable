@@ -51,11 +51,16 @@ test('the report catalogue contains all CARTO schemes and reverses colours witho
   }
 });
 
-test('qualitative schemes exclude the unclassified grey and cap the number of colours', () => {
+test('qualitative schemes spread series across classified colours and exclude the final grey', () => {
   for (const key of Object.keys(carto).filter(key => carto[key]?.tags?.includes('qualitative') && !key.startsWith('cb_'))) {
     const colors = getReportChartColors(key, 100);
     assert.equal(colors.length, carto[key][11].length - 1, key);
     assert.ok(colors.every(color => color.toLowerCase() !== '#666666'), key);
+    assert.deepEqual(getReportChartColors(key, 1), [colors[0]], key);
+    assert.deepEqual(getReportChartColors(key, 3), [colors[0], colors[4], colors[7]], key);
+    for (let count = 1; count <= colors.length; count++) {
+      assert.equal(new Set(getReportChartColors(key, count)).size, count, key);
+    }
   }
 });
 
