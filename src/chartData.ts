@@ -16,9 +16,15 @@ function toNum(v: unknown): number {
 interface Aggregate {
   value: number;
   count: number;
+  distinct?: Set<string>;
 }
 
-function addToAggregate(group: Aggregate, value: number, kind: AggregateFunc) {
+function addToAggregate(group: Aggregate, value: number | string, kind: AggregateFunc) {
+  // Distinct counts use the original column text, including nonnumeric IDs.
+  if (typeof value === 'string') {
+    if (value.trim()) (group.distinct ??= new Set()).add(value);
+    return;
+  }
   if (group.count++ === 0) {
     group.value = value;
     return;
@@ -31,7 +37,7 @@ function addToAggregate(group: Aggregate, value: number, kind: AggregateFunc) {
   }
 }
 
-function addValue<K>(groups: Map<K, Aggregate>, key: K, value: number, kind: AggregateFunc) {
+function addValue<K>(groups: Map<K, Aggregate>, key: K, value: number | string, kind: AggregateFunc) {
   let group = groups.get(key);
   if (!group) {
     group = { value: 0, count: 0 };
@@ -41,6 +47,7 @@ function addValue<K>(groups: Map<K, Aggregate>, key: K, value: number, kind: Agg
 }
 
 function aggregateValue(group: Aggregate | undefined, kind: AggregateFunc): number {
+  if (kind === 'countDistinct') return group?.distinct?.size ?? 0;
   if (!group?.count) return 0;
   if (kind === 'count') return group.count;
   if (kind === 'avg') return group.value / group.count;
@@ -552,6 +559,10 @@ interface PivotResult {
 
 const columnOrder = new Intl.Collator(undefined, { numeric: true });
 
+export function showPivotTotalRow(config: ChartConfig) {
+  return config.tableTotalRow ?? (config.tableTotalPosition !== 'none');
+}
+
 export function pivotPercentChange(previous: number | undefined, current: number | undefined) {
   if (previous === undefined || previous === 0 || current === undefined) return null;
   const change = (current - previous) / previous;
@@ -591,16 +602,19 @@ export function buildPivotTable(
     if (!rowKeyMap.has(rowJoined)) { rowKeyOrder.push(rowJoined); rowKeyMap.set(rowJoined, rowVals); }
     if (colExprs.length > 0 && !colKeyMap.has(colJoined)) { colKeyOrder.push(colJoined); colKeyMap.set(colJoined, colVals); }
 
-    const value = agg === 'count' ? 1 : toNum(yCol ? resolveColumnPath(tableName, row, yCol) : '');
+    const raw = agg !== 'count' && yCol ? resolveColumnPath(tableName, row, yCol) : '';
+    const value = agg === 'countDistinct' ? raw : agg === 'count' ? 1 : toNum(raw);
     const cellKey = `${rowJoined}\x01${colJoined}`;
     addValue(cellAggregates, cellKey, value, agg);
     addValue(rowAggregates, rowJoined, value, agg);
     if (colExprs.length > 0) addValue(colAggregates, colJoined, value, agg);
-    // With nested columns the outer subtotal is the comparison value. Store
-    // it under its shorter key so missing groups stay distinct from zeroes.
-    if (compareColumns && colExprs.length > 1) {
-      addValue(cellAggregates, `${rowJoined}\x01${colVals[0]}`, value, agg);
-      addValue(colAggregates, colVals[0], value, agg);
+    // Distinct counts cannot be added across children. Aggregate each column
+    // prefix directly, also retaining the outer group for period comparisons.
+    const depth = agg === 'countDistinct' ? colVals.length - 1 : compareColumns && colVals.length > 1 ? 1 : 0;
+    for (let length = 1; length <= depth; length++) {
+      const prefix = colVals.slice(0, length).join('\0');
+      addValue(cellAggregates, `${rowJoined}\x01${prefix}`, value, agg);
+      addValue(colAggregates, prefix, value, agg);
     }
     addToAggregate(overall, value, agg);
   }

@@ -3,7 +3,7 @@ import type { FC } from 'react';
 import { encodeReportChart } from '../shared/reportChart';
 import Select from './Select';
 import FormatField from './FormatField';
-import { dimSortKey, formatChartRateSpan, getChartRollingWindow, getChartYTransform, getRateXAxisKind, hasChartAxes } from './chartData';
+import { showPivotTotalRow, dimSortKey, formatChartRateSpan, getChartRollingWindow, getChartYTransform, getRateXAxisKind, hasChartAxes } from './chartData';
 import { chartRangeBounds, getChartFilters, getChartFilterValues, getChartRangeKind, getSavedChartFilters } from './chartFilters';
 import { ChartFilterControl } from './ChartFilterControl';
 import { ReportChartAppearance } from './ReportChartAppearance';
@@ -42,6 +42,11 @@ const AGGREGATE_LABELS = [
 
 const AGGREGATE_OPTIONS: AggregateOption[] = AGGREGATE_LABELS.map(({ aggregate, label }) =>
   ({ aggregate, transform: 'value', label }));
+const PIVOT_AGGREGATE_OPTIONS: AggregateOption[] = [
+  AGGREGATE_OPTIONS[0],
+  { aggregate: 'countDistinct', transform: 'value', label: 'Count distinct' },
+  ...AGGREGATE_OPTIONS.slice(1),
+];
 const CUMULATIVE_OPTIONS: AggregateOption[] = [
   { aggregate: 'count', transform: 'cumulative', label: 'Cumulative count' },
   { aggregate: 'sum', transform: 'cumulative', label: 'Cumulative sum' },
@@ -212,7 +217,8 @@ function ChartConfigEditor(props: ChartConfigModalProps | ReportChartConfigProps
   const [awaitingRateX, setAwaitingRateX] = useState<ChartRateMode>();
   const xColumnRef = useRef<HTMLDivElement>(null);
   const allPaths = getColumnPaths(draft.table);
-  const valuePaths = allPaths.filter(path => path.type !== 'reference' && path.type !== 'image' && path.type !== 'bool');
+  const valuePaths = allPaths.filter(path => path.type !== 'image'
+    && (draft.aggregate === 'countDistinct' || (path.type !== 'reference' && path.type !== 'bool')));
 
   const {
     isTableType, hasAxes, yTransform, isRolling, usesRateAxis, rollingWindow, rateXAxisKind, invalidRate,
@@ -230,11 +236,12 @@ function ChartConfigEditor(props: ChartConfigModalProps | ReportChartConfigProps
   const canGroup = canStack || draft.type === 'line';
   const isRate = yTransform === 'rate';
   const legacyRolling = isRolling && draft.yTransform === 'rate';
+  const aggregateOptions = isTableType ? PIVOT_AGGREGATE_OPTIONS : AGGREGATE_OPTIONS;
   const aggregateOption = isRolling ? ROLLING_OPTION : isRate ? RATE_OPTION
     : yTransform === 'cumulative'
       ? CUMULATIVE_OPTIONS.find(option => option.aggregate === draft.aggregate)
         ?? { aggregate: draft.aggregate, transform: 'cumulative' as const, label: 'Legacy cumulative aggregation' }
-      : AGGREGATE_OPTIONS.find(option => option.aggregate === draft.aggregate);
+      : aggregateOptions.find(option => option.aggregate === draft.aggregate);
   const rateAggregateLabel = draft.rateSource === 'cumulative-sum' ? 'Cumulative sum'
     : RATE_AGGREGATE_OPTIONS.find(option => option.value === draft.aggregate)?.label;
   const showValueFormat = usesRateAxis || draft.aggregate === 'count' || (needsYCol && !!draft.yColumn);
@@ -326,7 +333,10 @@ function ChartConfigEditor(props: ChartConfigModalProps | ReportChartConfigProps
             options={CHART_TYPE_OPTIONS}
             onChange={opt => {
               const type = (opt?.value ?? 'bar') as ChartType;
-              if (!(isLegacyStacked && type === 'area')) set('type', type);
+              if (isLegacyStacked && type === 'area') return;
+              setDraft(d => ({ ...d, type,
+                aggregate: type !== 'table' && d.aggregate === 'countDistinct' ? 'count' : d.aggregate,
+              }));
             }}
           />
         </div>
@@ -383,15 +393,25 @@ function ChartConfigEditor(props: ChartConfigModalProps | ReportChartConfigProps
             </div>
           )}
           <div className="chart-config-field">
-            <label className="app-dialog-label" htmlFor={id + '-total-position'}>Total &amp; subtotal position</label>
+            <label className="app-dialog-label" htmlFor={id + '-total-position'}>Total and subtotal columns</label>
             <Select
               inputId={id + '-total-position'}
               styles={dialogSelectStyles}
               isSearchable={false}
               value={TOTAL_POSITION_OPTIONS.find(o => o.value === (draft.tableTotalPosition ?? 'end')) ?? null}
               options={TOTAL_POSITION_OPTIONS}
-              onChange={opt => set('tableTotalPosition', opt?.value ?? 'end')}
+              onChange={opt => setDraft(d => ({
+                ...d, tableTotalRow: showPivotTotalRow(d), tableTotalPosition: opt?.value ?? 'end',
+              }))}
             />
+          </div>
+          <div className="chart-config-field">
+            <label className="chart-config-checkbox">
+              <input type="checkbox" checked={showPivotTotalRow(draft)}
+                onChange={event => set('tableTotalRow', event.target.checked)} />
+              Show total row
+            </label>
+            {reportState && <p className="chart-config-hint">Includes all rows in the pivot, even when the report limits the rows shown.</p>}
           </div>
         </section>
       ) : (
@@ -435,7 +455,7 @@ function ChartConfigEditor(props: ChartConfigModalProps | ReportChartConfigProps
               }}
               isSearchable={false}
               value={aggregateOption ?? null}
-              options={hasAxes ? AGGREGATE_GROUPS : AGGREGATE_OPTIONS}
+              options={hasAxes ? AGGREGATE_GROUPS : aggregateOptions}
               hideSelectedOptions={false}
               getOptionValue={option => 'aggregate' in option ? `${option.transform}:${option.aggregate}` : option.transform}
               formatOptionLabel={(option, { context }) => !('aggregate' in option) && context === 'menu'
@@ -469,6 +489,9 @@ function ChartConfigEditor(props: ChartConfigModalProps | ReportChartConfigProps
                 allowTransformations={false}
                 onChange={expression => set('yColumn', expression)}
               />
+              {draft.aggregate === 'countDistinct' && (
+                <p className="chart-config-hint">Counts each nonblank value once per group and once across the total.</p>
+              )}
             </div>
           )}
         </div>

@@ -87,7 +87,7 @@ export type ChartType = 'bar' | 'line' | 'area' | 'pie' | 'scatter' | 'table';
 export type DateFeature = 'year' | 'quarter' | 'yearmonth' | 'month' | 'monthnum' | 'week' | 'weekofmonth' | 'dayofweek' | 'day' | 'monthday' | 'dayofyear' | 'hour';
 // Column expression encoding: plain column name, or "colname:datefeature" for date/datetime columns
 // e.g. "sale_date:year", "created_at:month"
-export type AggregateFunc = 'sum' | 'count' | 'avg' | 'min' | 'max' | 'none';
+export type AggregateFunc = 'sum' | 'count' | 'countDistinct' | 'avg' | 'min' | 'max' | 'none';
 export type FilterOperator = 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte' | 'contains' | 'is_empty' | 'is_not_empty';
 
 /** @deprecated – replaced by valueCalc / valueFormat string fields on ChartConfig */
@@ -139,6 +139,8 @@ export interface ChartConfig {
   tableColumns?: string[];
   /** Where total and subtotal columns appear in table charts. Defaults to 'end'. */
   tableTotalPosition?: 'start' | 'end' | 'none';
+  /** When omitted, preserve the original combined row and column setting. */
+  tableTotalRow?: boolean;
   /** Compare adjacent first-dimension column totals in ascending order. */
   tablePercentChange?: boolean;
   tableSort?: { key: string; dir: 'asc' | 'desc' };

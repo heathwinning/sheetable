@@ -21,7 +21,7 @@ import type { SelectionStats } from './SelectionSumBar';
 import type { UseAppStateReturn } from './useAppState';
 import type { ChartConfig, ChartLayoutItem, Row } from './types';
 import { applyChartValueFormat } from './chartFormat';
-import { buildPivotTable, buildPlotData, pivotPercentChange, dimSortKey, getChartRollingWindow, getChartYTransform, getReportColorIndices, type ChartDatum } from './chartData';
+import { showPivotTotalRow, buildPivotTable, buildPlotData, pivotPercentChange, dimSortKey, getChartRollingWindow, getChartYTransform, getReportColorIndices, type ChartDatum } from './chartData';
 import { newChart } from './newChart';
 import { ChartConfigModal } from './ChartConfigModal';
 import { ReportColumnOrder, ReportHeader } from './ReportTableControls';
@@ -272,7 +272,7 @@ function ReportPivotTable({ config, colDefs, rowData, totalRow }: {
   totalRow?: Record<string, unknown>;
 }) {
   const source = JSON.stringify([config.id, config.table, config.tableRows, config.tableColumns]);
-  const { view, rowLimit } = useTableView(source);
+  const { view, rowLimit, showRowNumbers } = useTableView(source);
   type Column = ReportColumn<Record<string, unknown>>;
   const headers: { label?: string; colSpan: number; column?: Column }[][] = [];
   const generated: (Column & { field: string; numeric: boolean; groups: ColGroupDef[] })[] = [];
@@ -336,6 +336,7 @@ function ReportPivotTable({ config, colDefs, rowData, totalRow }: {
       <thead>
         {headers.map((row, depth) => (
           <tr key={depth}>
+            {showRowNumbers && depth === 0 && <th className="report-row-number" scope="col" aria-label="Row number" rowSpan={headers.length}>#</th>}
             {row.map(({ label, colSpan, column }, index) => column
               ? <ReportHeader key={column.key} column={column} rows={rowData} source={source} rowSpan={headers.length - depth} />
               : <th key={index} colSpan={colSpan}>{label}</th>)}
@@ -345,6 +346,7 @@ function ReportPivotTable({ config, colDefs, rowData, totalRow }: {
       <tbody>
         {rows.map((row, index) => (
           <tr key={index} className={index === visible.length ? 'report-pivot-total' : undefined}>
+            {showRowNumbers && <td className="report-row-number">{index < visible.length ? index + 1 : null}</td>}
             {cells.map(({ field, numeric, display, style }) => {
               if (field === '_dim_0') return <th key={field} scope="row" style={style(row)}>{display(row)}</th>;
               return <td key={field} className={numeric ? 'report-pivot-value' : undefined} style={style(row)}>
@@ -502,8 +504,8 @@ const ChartRendererInner: React.FC<{
       p.value !== null && p.value !== undefined ? formatValue(p.value, config) : '';
 
     const compare = config.tablePercentChange && hasColDims;
-    const showTotals = config.tableTotalPosition !== 'none';
-    const subtotals: { field: string; indices: number[]; outerKey?: string }[] = [];
+    const showTotalColumns = config.tableTotalPosition !== 'none';
+    const subtotals: { field: string; indices: number[]; groupKey?: string }[] = [];
 
     // Build the headers and record which cells feed each subtotal together.
     // Numeric field IDs also keep dots in group labels out of AG Grid paths.
@@ -516,11 +518,15 @@ const ChartRendererInner: React.FC<{
         const field = leaf ? `_col_${members[0]}` : `_subtotal_${subtotals.length}`;
         const value: ColDef = { headerName, field, sortable: true, type: 'numericColumn', valueFormatter };
         if (leaf && !outer) return value;
-        if (!leaf && showTotals) subtotals.push({ field, indices: members, outerKey: outer ? label : undefined });
+        if (!leaf && showTotalColumns) {
+          const groupKey = outer || config.aggregate === 'countDistinct'
+            ? pivot.colKeys[members[0]].slice(0, level + 1).join('\0') : undefined;
+          subtotals.push({ field, indices: members, groupKey });
+        }
 
         const summary: ColDef[] = [];
         if (leaf) summary.push({ ...value, context: { reportHeaderPath: [headerName, 'Total'] } });
-        else if (showTotals) summary.push({ ...value, headerName: 'Subtotal', cellStyle: subtotalCellStyle });
+        else if (showTotalColumns) summary.push({ ...value, headerName: 'Subtotal', cellStyle: subtotalCellStyle });
         const comparison = outer && pivot.comparisons.get(label);
         if (comparison) {
           summary.push({
@@ -552,7 +558,9 @@ const ChartRendererInner: React.FC<{
     const valueColDefs: (ColDef | ColGroupDef)[] = hasColDims
       ? buildColGroup(pivot.colKeys.map((_, i) => i), 0)
       : [{
-          headerName: config.aggregate === 'count' ? 'Count' : (config.yColumn ? dimLabel(config.yColumn) : 'Value'),
+          headerName: config.aggregate === 'count' ? 'Count'
+            : config.aggregate === 'countDistinct' ? `Count distinct · ${dimLabel(config.yColumn)}`
+            : (config.yColumn ? dimLabel(config.yColumn) : 'Value'),
           field: '_val',
           sortable: true,
           type: 'numericColumn',
@@ -563,9 +571,9 @@ const ChartRendererInner: React.FC<{
 
     const colDefs: (ColDef | ColGroupDef)[] = [
       ...dimColDefs,
-      ...(showTotals && config.tableTotalPosition === 'start' ? [totalColDef] : []),
+      ...(showTotalColumns && config.tableTotalPosition === 'start' ? [totalColDef] : []),
       ...valueColDefs,
-      ...(showTotals && config.tableTotalPosition !== 'start' ? [totalColDef] : []),
+      ...(showTotalColumns && config.tableTotalPosition !== 'start' ? [totalColDef] : []),
     ];
 
     // Use the same calculation for individual rows and the all-rows footer.
@@ -580,8 +588,8 @@ const ChartRendererInner: React.FC<{
       row._total = rowKey === undefined ? pivot.grandTotal : pivot.rowTotals.get(rowKey) ?? 0;
       if (!hasColDims) row._val = row._total;
       columnKeys.forEach((key, i) => { row[`_col_${i}`] = getValue(key) ?? null; });
-      for (const { field, indices, outerKey } of subtotals) {
-        row[field] = outerKey !== undefined ? getValue(outerKey) ?? null
+      for (const { field, indices, groupKey } of subtotals) {
+        row[field] = groupKey !== undefined ? getValue(groupKey) ?? null
           : indices.reduce((sum, i) => sum + Number(row[`_col_${i}`]), 0);
       }
       for (const [current, { previous, field }] of pivot.comparisons) {
@@ -590,7 +598,7 @@ const ChartRendererInner: React.FC<{
       return row;
     };
     const rowData = pivot.rowKeys.map(buildRow);
-    const totalRow = showTotals ? buildRow() : undefined;
+    const totalRow = showPivotTotalRow(config) ? buildRow() : undefined;
 
     return report
       ? <ReportPivotTable config={config} colDefs={colDefs} rowData={rowData} totalRow={totalRow} />

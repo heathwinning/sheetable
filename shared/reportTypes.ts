@@ -30,13 +30,15 @@ export type ReportTableView = {
   sort?: { key: string; dir: 'asc' | 'desc' };
   filters: Record<string, string[]>;
 };
+export type ReportTableOptions = { rowLimit?: number; showRowNumbers?: boolean; view?: ReportTableView };
+
 export type ReportBlocks = {
   Cover: { title: string; subtitle: string; label: string; logo: string; image: string; alt: string; layout: string; focus: string };
   Text: { heading: string; body: string; layout: string };
   Image: { image: string; alt: string; caption: string; size: string; focus: string };
   Callout: { body: string };
-  Table: { rowLimit?: number; view?: ReportTableView; title: string; table: string; valueScale?: ReportScale; scaleColumn?: string };
-  Chart: { rowLimit?: number; view?: ReportTableView; title: string; chart: string };
+  Table: ReportTableOptions & { showTotalRow?: boolean; title: string; table: string; valueScale?: ReportScale; scaleColumn?: string };
+  Chart: ReportTableOptions & { title: string; chart: string };
   Grid: ReportGridProps;
   PageBreak: Record<never, never>;
 };
@@ -76,7 +78,8 @@ function isBlock(block: unknown, ids: Set<string>, count: { value: number }, nes
   ids.add(id);
   if (block.type === 'Table' && block.props.valueScale !== undefined && !isReportScale(block.props.valueScale)) return false;
   if (block.type === 'Table' || block.type === 'Chart') {
-    const { view, rowLimit, ...props } = block.props;
+    const { view, rowLimit, showRowNumbers, ...props } = block.props;
+    if (showRowNumbers !== undefined && typeof showRowNumbers !== 'boolean') return false;
     if (rowLimit !== undefined && (typeof rowLimit !== 'number' || !Number.isSafeInteger(rowLimit) || rowLimit < 1)) return false;
     if (view !== undefined) {
       if (!isRecord(view) || typeof view.source !== 'string' || !isRecord(view.filters)
@@ -92,7 +95,10 @@ function isBlock(block: unknown, ids: Set<string>, count: { value: number }, nes
       if (sort !== undefined && (!isRecord(sort) || typeof sort.key !== 'string'
         || (sort.dir !== 'asc' && sort.dir !== 'desc'))) return false;
     }
-    if (block.type === 'Table') return isReportProps(props);
+    if (block.type === 'Table') {
+      const { showTotalRow, ...tableProps } = props;
+      return (showTotalRow === undefined || typeof showTotalRow === 'boolean') && isReportProps(tableProps);
+    }
     const { chart, ...otherProps } = props;
     if (!isReportProps(otherProps) || typeof chart !== 'string') return false;
     return chart.startsWith('{') ? chart.length <= 250_000 && !!decodeReportChart(chart) : chart.length <= 20_000;

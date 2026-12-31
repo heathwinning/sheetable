@@ -287,7 +287,9 @@
 .report-chart .recharts-legend-item svg path[fill]:not([fill="none"]) { stroke: var(--report-ink); stroke-opacity: .35; stroke-width: 1; }
 .report-pivot { overflow-x: auto; }
 .report-pivot tbody th { background: transparent; font-weight: inherit; }
+.report-table-section .report-row-number,
 .report-pivot .report-pivot-value { text-align: end; font-variant-numeric: tabular-nums; }
+.report-table-section tfoot,
 .report-pivot .report-pivot-total { background: var(--report-soft); font-weight: 600; }
 .report-tab.active { box-shadow: inset 0 -2px #8b5cf6; }
 
@@ -296,6 +298,7 @@
     container: report-pivot / inline-size;
     overflow-wrap: normal;
   }
+  .report-table-section .report-row-number,
   .report-pivot .report-pivot-value { white-space: nowrap; }
 
   @container report-pivot (max-width: 480px) {

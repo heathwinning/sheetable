@@ -223,3 +223,73 @@ test('manual order repeats split group headings and appends newly available colu
   assert.match(html, /2023<.*2024<.*2023<.*2024</);
   assert.deepEqual(bodyRows(html), [['A', '10', '12', '20', formatPercent(-0.6)]]);
 });
+
+test('footer and total columns can be controlled independently', () => {
+  const rows = [
+    { item: 'A', year: '2023', amount: '10' },
+    { item: 'A', year: '2024', amount: '20' },
+    { item: 'B', year: '2023', amount: '5' },
+    { item: 'B', year: '2024', amount: '7' },
+  ];
+  const footerOnly = render(rows, { tableTotalPosition: 'none', tableTotalRow: true });
+  assert.deepEqual(bodyRows(footerOnly), [
+    ['A', '10', '20'], ['B', '5', '7'], ['Total', '15', '27'],
+  ]);
+  assert.match(footerOnly, /report-pivot-total/);
+  const columnsOnly = render(rows, { tableTotalPosition: 'end', tableTotalRow: false });
+  assert.deepEqual(bodyRows(columnsOnly), [
+    ['A', '10', '20', '30'], ['B', '5', '7', '12'],
+  ]);
+  assert.doesNotMatch(columnsOnly, /report-pivot-total/);
+  assert.match(columnsOnly, />Total</);
+});
+
+test('limited reports retain totals for all pivot rows', () => {
+  const config = chart({ tableTotalPosition: 'none', tableTotalRow: true });
+  const source = JSON.stringify([config.id, config.table, config.tableRows, config.tableColumns]);
+  const rows = [
+    { item: 'A', year: '2023', amount: '10' },
+    { item: 'A', year: '2024', amount: '20' },
+    { item: 'B', year: '2023', amount: '5' },
+    { item: 'B', year: '2024', amount: '7' },
+  ];
+  const html = renderToStaticMarkup(React.createElement(TableContext.Provider, {
+    value: { rowLimit: 1, view: { source, filters: {} } },
+  }, React.createElement(ReportChart, { config, state: stateFor(rows) })));
+  assert.deepEqual(bodyRows(html), [['A', '10', '20'], ['Total (all)', '15', '27']]);
+});
+
+test('distinct counts deduplicate text across nested columns, rows and totals', () => {
+  const html = render([
+    { item: 'A', year: '2023', region: 'East', amount: 'red' },
+    { item: 'A', year: '2023', region: 'East', amount: 'red' },
+    { item: 'A', year: '2023', region: 'West', amount: 'red' },
+    { item: 'A', year: '2023', region: 'West', amount: 'blue' },
+    { item: 'A', year: '2024', region: 'East', amount: 'blue' },
+    { item: 'B', year: '2023', region: 'East', amount: 'red' },
+    { item: 'B', year: '2023', region: 'West', amount: 'green' },
+    { item: 'B', year: '2024', region: 'East', amount: '' },
+  ], { aggregate: 'countDistinct', tableColumns: ['year', 'region'] });
+  // Each subtotal and total counts the union of values in its scope.
+  assert.deepEqual(bodyRows(html), [
+    ['A', '1', '2', '2', '1', '1', '2'],
+    ['B', '1', '1', '2', '0', '0', '2'],
+    ['Total', '1', '3', '3', '1', '1', '3'],
+  ]);
+});
+
+test('limited distinct counts retain the full union in the footer without total columns', () => {
+  const config = chart({ aggregate: 'countDistinct', tableTotalPosition: 'none', tableTotalRow: true });
+  const source = JSON.stringify([config.id, config.table, config.tableRows, config.tableColumns]);
+  const rows = [
+    { item: 'A', year: '2023', amount: 'red' },
+    { item: 'A', year: '2024', amount: 'red' },
+    { item: 'B', year: '2023', amount: 'red' },
+    { item: 'B', year: '2023', amount: 'blue' },
+    { item: 'B', year: '2024', amount: '' },
+  ];
+  const html = renderToStaticMarkup(React.createElement(TableContext.Provider, {
+    value: { rowLimit: 1, view: { source, filters: {} } },
+  }, React.createElement(ReportChart, { config, state: stateFor(rows) })));
+  assert.deepEqual(bodyRows(html), [['A', '1', '1'], ['Total (all)', '2', '1']]);
+});

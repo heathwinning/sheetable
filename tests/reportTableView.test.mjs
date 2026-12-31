@@ -58,11 +58,18 @@ test('both report table kinds accept saved views and reject malformed settings',
   }
 });
 
-test('table and chart definitions accept only positive safe integer row limits', () => {
+test('table and chart definitions validate row numbering and row limits', () => {
   for (const type of ['Table', 'Chart']) {
     const valid = props => isReportDefinition({ version: 1, data: { root: { props: {} },
       content: [{ type, props: { id: 'block', chart: '', table: 'Sales', ...props } }] } });
     assert.equal(valid({}), true);
+    if (type === 'Table') {
+      assert.equal(valid({ showTotalRow: true, rowLimit: 1 }), true);
+      assert.equal(valid({ showTotalRow: false }), true);
+      assert.equal(valid({ showTotalRow: 'true' }), false);
+    }
+    for (const showRowNumbers of [true, false]) assert.equal(valid({ showRowNumbers, rowLimit: 5 }), true);
+    for (const showRowNumbers of [null, 1, 'true']) assert.equal(valid({ showRowNumbers }), false);
     for (const rowLimit of [1, 20, Number.MAX_SAFE_INTEGER]) {
       assert.equal(valid({ rowLimit }), true, `${type} should accept ${rowLimit}`);
     }

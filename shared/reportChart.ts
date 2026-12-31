@@ -34,14 +34,15 @@ export function decodeReportChart(value: string): ChartConfig | undefined {
   if (!isRecord(chart)
     || !['id', 'title', 'table', 'xColumn', 'yColumn'].every(key => string(chart[key]))
     || !oneOf('bar', 'line', 'area', 'pie', 'scatter', 'table')(chart.type)
-    || !oneOf('sum', 'count', 'avg', 'min', 'max', 'none')(chart.aggregate)) return undefined;
+    || !(chart.type === 'table' && chart.aggregate === 'countDistinct' && chart.yColumn
+      || oneOf('sum', 'count', 'avg', 'min', 'max', 'none')(chart.aggregate))) return undefined;
   const valid = optional(chart, {
     groupBy: string, legendOrder: oneOf('plot', 'reverse', 'desc'),
     yTransform: oneOf('cumulative', 'rate', 'rolling', 'median'),
     rateXStep: span, rollingWindow: smoothing, medianWindow: number, rateSmoothing: smoothing,
     rateSource: oneOf('cumulative-sum'), cumulativeY: boolean, xLabel: string, yLabel: string,
     tableRows: arrayOf(string), tableColumns: arrayOf(string), tableTotalPosition: oneOf('start', 'end', 'none'),
-    tablePercentChange: boolean,
+    tableTotalRow: boolean, tablePercentChange: boolean,
     tableSort: v => isRecord(v) && string(v.key) && oneOf('asc', 'desc')(v.dir),
     rowOrder: oneOf('natural', 'label-asc', 'label-desc', 'value-asc', 'value-desc'),
     colOrder: oneOf('natural', 'label-asc', 'label-desc', 'value-asc', 'value-desc'),

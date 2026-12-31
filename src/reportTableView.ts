@@ -1,5 +1,5 @@
 import { createContext, useContext, type Ref } from 'react';
-import type { ReportColumnFormat, ReportTableView } from '../shared/reportTypes';
+import type { ReportColumnFormat, ReportTableOptions, ReportTableView } from '../shared/reportTypes';
 
 export type ReportColumn<T> = {
   key: string;
@@ -48,9 +48,7 @@ function applyTableView<T>(rows: T[], columns: ReportColumn<T>[], view?: ReportT
   });
 }
 
-export const TableContext = createContext<{
-  view?: ReportTableView;
-  rowLimit?: number;
+export const TableContext = createContext<ReportTableOptions & {
   update?: (view: ReportTableView) => void;
   enableControls?: Ref<HTMLDivElement>;
 }>({});

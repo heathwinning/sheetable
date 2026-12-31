@@ -128,3 +128,30 @@ test('value calculation and format survive report validation', () => {
     assert.equal(isReportDefinition(definition([block(invalid)])), false);
   }
 });
+
+test('optional pivot footer setting survives validation and accepts only booleans', () => {
+  for (const tableTotalRow of [true, false]) {
+    const config = { ...chart, tableTotalRow };
+    const encoded = encodeReportChart(config);
+    assert.deepEqual(decodeReportChart(encoded), config);
+    assert.ok(isReportDefinition(definition([block(encoded)])));
+  }
+  for (const tableTotalRow of ['true', 1, null, {}]) {
+    const encoded = encodeReportChart({ ...chart, tableTotalRow });
+    assert.equal(decodeReportChart(encoded), undefined);
+    assert.equal(isReportDefinition(definition([block(encoded)])), false);
+  }
+  const legacy = encodeReportChart(chart);
+  assert.deepEqual(decodeReportChart(legacy), chart);
+  assert.ok(isReportDefinition(definition([block(legacy)])));
+});
+
+test('distinct count aggregation survives report validation', () => {
+  const config = { ...chart, aggregate: 'countDistinct' };
+  const encoded = encodeReportChart(config);
+  assert.deepEqual(decodeReportChart(encoded), config);
+  assert.ok(isReportDefinition(definition([block(encoded)])));
+  const invalid = encodeReportChart({ ...config, aggregate: 'distinctUnknown' });
+  assert.equal(decodeReportChart(invalid), undefined);
+  assert.equal(isReportDefinition(definition([block(invalid)])), false);
+});

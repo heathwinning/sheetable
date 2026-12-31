@@ -1,3 +1,5 @@
+import { fsum } from 'd3-array';
+import { getColumnDisplayFormat } from './columnDisplayFormat';
 import { decodeReportChart, encodeReportChart } from '../shared/reportChart';
 import { useDialog } from './DialogProvider';
 import { ReportChartConfig } from './ChartConfigModal';
@@ -11,7 +13,7 @@ import type { ComponentConfig, Config, ConfigParams, Field } from '@puckeditor/c
 import { REPORT_GRID_CHILD_TYPES, reportGridCells } from '../shared/reportGrid';
 import type { ReportGridCell, ReportGridLayout } from '../shared/reportGrid';
 import { ReportGrid, ReportGridSettings } from './ReportGrid';
-import type { ReportBlocks, ReportData, ReportRoot, ReportTableView } from '../shared/reportTypes';
+import type { ReportBlocks, ReportData, ReportRoot, ReportTableOptions, ReportTableView } from '../shared/reportTypes';
 import * as api from './api';
 import type { UseAppStateReturn } from './useAppState';
 import { useSheetRows } from './useSheetRows';
@@ -243,7 +245,7 @@ function numericColumn(column: ColumnDef) {
   return column.showInGrid !== false && ['integer', 'decimal', 'calculated'].includes(column.type);
 }
 
-function RowLimitField({ value, onChange }: { value?: number; onChange: (value?: number) => void }) {
+function TableOnlyField({ children }: { children: ReactNode }) {
   const { state } = useReport();
   const selected = useReportPuck(({ selectedItem }) => selectedItem);
   if (selected?.type === 'Chart') {
@@ -251,7 +253,12 @@ function RowLimitField({ value, onChange }: { value?: number; onChange: (value?:
     const chart = decodeReportChart(key) ?? linkedChart(workbookCharts(state), key)?.chart;
     if (chart?.type !== 'table') return null;
   }
-  return (
+  return children;
+}
+
+const rowLimitField: Field<number | undefined> = {
+  type: 'custom', label: 'Row limit',
+  render: ({ value, onChange }) => <TableOnlyField>
     <FieldLabel label="Row limit">
       <input className="app-dialog-input" type="number" min={1} step={1} max={Number.MAX_SAFE_INTEGER}
         placeholder="All rows" value={value ?? ''} onChange={({ currentTarget }) => {
@@ -259,22 +266,27 @@ function RowLimitField({ value, onChange }: { value?: number; onChange: (value?:
         }} />
       <small className="chart-config-hint">Applied after filtering and sorting. Clear to show all rows.</small>
     </FieldLabel>
-  );
-}
-
-const rowLimitField: Field<number | undefined> = {
-  type: 'custom', label: 'Row limit',
-  render: ({ value, onChange }) => <RowLimitField value={value} onChange={onChange} />,
+  </TableOnlyField>,
 };
 
-function ReportTableControls({ id, editing, view, rowLimit, children }: {
-  id: string; editing: boolean; view?: ReportTableView; rowLimit?: number; children: ReactNode;
-}) {
-  if (!editing) return <TableContext.Provider value={{ view, rowLimit }}>{children}</TableContext.Provider>;
-  return <TableEditor id={id} view={view} rowLimit={rowLimit}>{children}</TableEditor>;
+const rowNumbersField: Field<boolean | undefined> = {
+  type: 'custom', label: 'Show row numbers',
+  render: ({ value, onChange }) => <TableOnlyField>
+    <label className="report-format-total">
+      <input type="checkbox" checked={value ?? false} onChange={event => onChange(event.target.checked)} />
+      Show row numbers
+    </label>
+  </TableOnlyField>,
+};
+
+type TableControlProps = ReportTableOptions & { id: string; children: ReactNode };
+
+function ReportTableControls({ id, editing, children, ...options }: TableControlProps & { editing: boolean }) {
+  if (!editing) return <TableContext.Provider value={options}>{children}</TableContext.Provider>;
+  return <TableEditor id={id} {...options}>{children}</TableEditor>;
 }
 
-function TableEditor({ id, view, rowLimit, children }: { id: string; view?: ReportTableView; rowLimit?: number; children: ReactNode }) {
+function TableEditor({ id, children, ...options }: TableControlProps) {
   const getPuck = useGetPuck();
   function update(next: ReportTableView) {
     const { dispatch, getSelectorForId, getItemById } = getPuck();
@@ -284,7 +296,7 @@ function TableEditor({ id, view, rowLimit, children }: { id: string; view?: Repo
     dispatch({ type: 'replace', destinationIndex: selector.index, destinationZone: selector.zone,
       data: { ...item, props: { ...item.props, view: next } } });
   }
-  return <TableContext.Provider value={{ view, rowLimit, update, enableControls }}>{children}</TableContext.Provider>;
+  return <TableContext.Provider value={{ ...options, update, enableControls }}>{children}</TableContext.Provider>;
 }
 
 // Let the column handle receive pointer events before stopping the report block drag.
@@ -299,40 +311,53 @@ function enableControls(element: HTMLElement | null) {
   };
 }
 
-function ReportTable({ table, title, valueScale = 'off', scaleColumn }: ReportBlocks['Table']) {
+function ReportTable({ table, title, showTotalRow, valueScale = 'off', scaleColumn }: ReportBlocks['Table']) {
   const { state } = useReport();
   const result = useSheetRows(state, table ? [table] : []);
   const schema = state.getSchema(table);
-  const { view, update, rowLimit } = useTableView(table);
+  const { view, update, rowLimit, showRowNumbers } = useTableView(table);
   if (result.error) return <p data-report-data="error" role="alert">{result.error} <button type="button" onClick={result.retry}>Retry</button></p>;
   if (result.loading) return <p data-report-data="loading" role="status">Loading {table}…</p>;
   if (!schema) return <p className="report-placeholder">{table ? `Table “${table}” is unavailable.` : 'Choose a workbook table.'}</p>;
   const columns = schema.columns.filter(column => column.showInGrid !== false && column.type !== 'image'
     && !(column.type === 'list' && column.listOf === 'image'));
   const sourceRows = state.getRows(table);
-  const generated: ReportColumn<Row>[] = columns.map(column => ({
-    key: column.name, label: column.displayName ?? column.name,
-    format: columnFormat(view, column.name,
-      numericColumn(column) && (!scaleColumn || column.name === scaleColumn) ? valueScale : undefined),
-    display: row => state.resolveColumnPath(table, row, column.name),
-    number: numericColumn(column) ? row => column.type === 'calculated'
+  const generated = columns.map((column): ReportColumn<Row> & { total?: string } => {
+    const number = numericColumn(column) ? (row: Row) => column.type === 'calculated'
       ? state.resolveCalculatedValue(table, row, column.name)
-      : row[column.name]?.trim() ? Number(row[column.name]) : undefined : undefined,
-  }));
+      : row[column.name]?.trim() ? Number(row[column.name]) : undefined : undefined;
+    let total;
+    if (showTotalRow && number && sourceRows.length) {
+      const sum = String(fsum(sourceRows, number));
+      total = getColumnDisplayFormat(column.type, column.displayFormat)?.(sum) ?? sum;
+    }
+    return {
+      key: column.name, label: column.displayName ?? column.name,
+      format: columnFormat(view, column.name,
+        numericColumn(column) && (!scaleColumn || column.name === scaleColumn) ? valueScale : undefined),
+      display: row => state.resolveColumnPath(table, row, column.name),
+      number, total,
+    };
+  });
   const headers = reportTableColumns(generated, view);
   const rows = reportTableRows(sourceRows, headers, view, rowLimit);
   const cells = headers.map(column => ({ ...column, style: columnStyle(rows, column) }));
+  const totalLabel = rows.length < sourceRows.length ? 'Total (all)' : 'Total';
   return (
     <section className="report-table-section">
       {title && <h2>{title}</h2>}
       {(!update && rows.length === 0) || columns.length === 0 ? <p>No rows to display.</p> : (
         <ReportColumnOrder source={table} columns={headers}>
           <table>
-            <thead><tr>{headers.map(column => <ReportHeader key={column.key} column={column} rows={sourceRows} source={table} />)}</tr></thead>
+            <thead><tr>
+              {showRowNumbers && <th className="report-row-number" scope="col" aria-label="Row number">#</th>}
+              {headers.map(column => <ReportHeader key={column.key} column={column} rows={sourceRows} source={table} />)}
+            </tr></thead>
             <tbody>
-              {!rows.length && <tr><td colSpan={columns.length}>No rows to display.</td></tr>}
+              {!rows.length && <tr><td colSpan={columns.length + (showRowNumbers ? 1 : 0)}>No rows to display.</td></tr>}
               {rows.map((row, index) => (
                 <tr key={row[INTERNAL_ROW_ID] || index}>
+                  {showRowNumbers && <td className="report-row-number">{index + 1}</td>}
                   {cells.map(column => (
                     <td key={column.key} style={column.style(row)}>
                       {column.display(row)}
@@ -341,6 +366,12 @@ function ReportTable({ table, title, valueScale = 'off', scaleColumn }: ReportBl
                 </tr>
               ))}
             </tbody>
+            {headers.some(column => column.total !== undefined) && <tfoot><tr>
+              {showRowNumbers && <td />}
+              {headers.map(({ key, total }, index) => index === 0
+                ? <th key={key} scope="row">{totalLabel}{total && ` · ${total}`}</th>
+                : <td key={key}>{total}</td>)}
+            </tr></tfoot>}
           </table>
         </ReportColumnOrder>
       )}
@@ -548,9 +579,17 @@ const config: ReportConfig = {
         title: { type: 'text', label: 'Heading' },
         table: { type: 'custom', label: 'Workbook table', render: ({ value, onChange }) => <TableField value={value} onChange={onChange} /> },
         rowLimit: rowLimitField,
+        showRowNumbers: rowNumbersField,
+        showTotalRow: {
+          type: 'custom', label: 'Show total row',
+          render: ({ value, onChange }) => <label className="report-format-total">
+            <input type="checkbox" checked={value ?? false} onChange={event => onChange(event.target.checked)} />
+            Show total row (sum numeric columns across all rows)
+          </label>,
+        },
       },
-      render: ({ id, puck, view, rowLimit, ...props }) =>
-        <ReportTableControls id={id} editing={puck.isEditing} view={view} rowLimit={rowLimit}>
+      render: ({ id, puck, view, rowLimit, showRowNumbers, ...props }) =>
+        <ReportTableControls id={id} editing={puck.isEditing} view={view} rowLimit={rowLimit} showRowNumbers={showRowNumbers}>
           <ReportTable {...props} />
         </ReportTableControls>,
     },
@@ -571,10 +610,11 @@ const config: ReportConfig = {
       fields: {
         title: { type: 'custom', label: 'Heading', render: ({ value, onChange }) => <ChartHeadingField value={value} onChange={onChange} /> },
         rowLimit: rowLimitField,
+        showRowNumbers: rowNumbersField,
         chart: { type: 'custom', label: 'Report chart', render: ({ value, onChange }) => <ChartField value={value} onChange={onChange} /> },
       },
-      render: ({ id, puck, view, rowLimit, chart, title }) =>
-        <ReportTableControls id={id} editing={puck.isEditing} view={view} rowLimit={rowLimit}>
+      render: ({ id, puck, view, rowLimit, showRowNumbers, chart, title }) =>
+        <ReportTableControls id={id} editing={puck.isEditing} view={view} rowLimit={rowLimit} showRowNumbers={showRowNumbers}>
           <ChartBlock chart={chart} title={title} />
         </ReportTableControls>,
     },
