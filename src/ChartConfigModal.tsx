@@ -353,7 +353,7 @@ function ChartConfigEditor(props: ChartConfigModalProps | ReportChartConfigProps
               </label>
               {draft.tableCumulativePercent && (
                 <p className="chart-config-hint">
-                  Shows the running percentage down visible rows in each column. Percentages update when rows are sorted.
+                  Shows the running percentage across all pivot rows in each column. Percentages follow row order.
                 </p>
               )}
             </div>

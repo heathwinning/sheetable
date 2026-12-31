@@ -312,7 +312,7 @@ test('cumulative shares follow displayed row order separately for each column an
   ]);
 });
 
-test('cumulative shares recalculate after report sorting, filters and limits without column groups', () => {
+test('cumulative shares include rows beyond the report limit after sorting and filtering without column groups', () => {
   const config = chart({ tableColumns: [], tableCumulativePercent: true, tableTotalPosition: 'none', tableTotalRow: true });
   const source = JSON.stringify([config.id, config.table, config.tableRows, config.tableColumns]);
   const rows = ['10', '20', '30', '40'].map((amount, i) => ({ item: 'ABCD'[i], amount }));
@@ -323,10 +323,10 @@ test('cumulative shares recalculate after report sorting, filters and limits wit
       React.createElement(ReportChart, { config, state: stateFor(rows) }))));
   };
   assert.deepEqual(sorted('asc'), [
-    ['A', '10', share(1 / 3)], ['B', '20', share(1)], ['Total (all)', '100', share(1)],
+    ['A', '10', share(1 / 6)], ['B', '20', share(.5)], ['Total (all)', '100', share(1)],
   ]);
   assert.deepEqual(sorted('desc'), [
-    ['C', '30', share(.6)], ['B', '20', share(1)], ['Total (all)', '100', share(1)],
+    ['C', '30', share(.5)], ['B', '20', share(5 / 6)], ['Total (all)', '100', share(1)],
   ]);
 });
 

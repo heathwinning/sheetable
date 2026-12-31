@@ -348,11 +348,12 @@ function ReportPivotTable({ config, colDefs, rowData, totalRow, cumulative }: Pi
     const showPeriod = view?.columnOrder?.length && column.percentage && !column.groups.length;
     row.push({ colSpan: 1, column: showPeriod && column.description ? { ...column, label: column.description } : column });
   });
-  const ordered = reportTableRows(rowData, columns, view, rowLimit);
-  const visible = cumulative.size ? ordered.map(row => ({ ...row })) : ordered;
+  const ordered = reportTableRows(rowData, columns, view);
+  const calculated = cumulative.size ? ordered.map(row => ({ ...row })) : ordered;
   const footer = totalRow && { ...totalRow };
+  updateCumulative(calculated, cumulative, footer);
+  const visible = rowLimit && rowLimit < calculated.length ? calculated.slice(0, rowLimit) : calculated;
   if (footer && visible.length !== rowData.length) footer._dim_0 = 'Total (all)';
-  updateCumulative(visible, cumulative, footer);
   const rows = footer ? [...visible, footer] : visible;
   const cells = columns.map(column => ({ ...column, style: columnStyle(visible, column, footer) }));
 
