@@ -14,7 +14,7 @@ const server = await createServer({
   appType: 'custom',
 });
 after(() => server.close());
-const { getReportChartColors, tableSchemes, columnStyle, reportPaletteOptions } =
+const { getReportChartColors, getReportPaletteStep, tableSchemes, columnStyle, reportPaletteOptions } =
   await server.ssrLoadModule('/src/reportChartColors.ts');
 const { ReportChart } = await server.ssrLoadModule('/src/ChartSheetPage.tsx');
 const { ReportChartAppearance } = await server.ssrLoadModule('/src/ReportChartAppearance.tsx');
@@ -55,7 +55,7 @@ test('the report catalogue contains curated CARTO schemes and reverses colours w
   }
 });
 
-test('qualitative palette spacing interpolates from consecutive to full spread', () => {
+test('qualitative palette step skips swatches and caps before repeating colors', () => {
   for (const key of reportPaletteOptions.map(option => option.value).filter(key => carto[key].tags.includes('qualitative'))) {
     const colors = getReportChartColors(key, 100);
     const maxSize = Math.max(...Object.keys(carto[key]).filter(value => /^\d+$/.test(value)).map(Number));
@@ -65,24 +65,23 @@ test('qualitative palette spacing interpolates from consecutive to full spread',
     assert.deepEqual(getReportChartColors(key, 1), [colors[0]], key);
     assert.deepEqual(getReportChartColors(key, 2), colors.slice(0, 2), key);
     assert.deepEqual(getReportChartColors(key, 3), colors.slice(0, 3), key);
-    assert.deepEqual(getReportChartColors(key, 2, false, 100), [colors[0], colors.at(-1)], key);
-    const halfwayStep = 1 + ((colors.length - 1) / 2 - 1) / 2;
-    assert.deepEqual(getReportChartColors(key, 3, false, 50), [
-      colors[0], colors[Math.round(halfwayStep)], colors[Math.round(2 * halfwayStep)],
-    ], key);
+    assert.deepEqual(getReportChartColors(key, 2, false, colors.length - 1), [colors[0], colors.at(-1)], key);
+    assert.deepEqual(getReportChartColors(key, 3, false, 2), [colors[0], colors[2], colors[4]], key);
     for (let count = 1; count <= colors.length; count++) {
       assert.equal(new Set(getReportChartColors(key, count)).size, count, key);
     }
   }
 });
 
-test('report chart appearance exposes numeric palette spacing with consecutive default', () => {
-  const render = spacing => renderToStaticMarkup(React.createElement(ReportChartAppearance, {
-    config: { type: 'pie', reportPaletteSpacing: spacing },
+test('report chart appearance exposes integer palette step with consecutive default', () => {
+  const render = step => renderToStaticMarkup(React.createElement(ReportChartAppearance, {
+    config: { type: 'pie', reportPaletteStep: step },
     onChange: () => {},
   }));
-  assert.match(render(37), /type="range"[^>]*value="37"/);
-  assert.match(render(undefined), /type="range"[^>]*value="0"/);
+  assert.match(render(3), /type="number"[^>]*value="3"/);
+  assert.match(render(undefined), /type="number"[^>]*value="1"/);
+  assert.equal(getReportPaletteStep({ reportPaletteSpacing: 50 }), 6);
+  assert.equal(getReportPaletteStep({ reportPaletteSpacing: 'spaced' }), 11);
 });
 
 test('continuous schemes interpolate and provide distinct colours', () => {

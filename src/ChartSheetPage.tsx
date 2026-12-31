@@ -32,7 +32,7 @@ import { ChartFilterControl } from './ChartFilterControl';
 import { applyChartFilters, getChartFilters, getChartFilterValues, getInitialChartFilterValues } from './chartFilters';
 import type { ChartFilter, ChartFilterValues } from './chartFilters';
 import { ChartDirection, ChartPalette } from './reportChartTheme';
-import { getReportChartColors, columnFormat, columnStyle } from './reportChartColors';
+import { getReportChartColors, getReportPaletteStep, columnFormat, columnStyle } from './reportChartColors';
 import { DATE_FEATURES, formatMonthDay, getFeature, isIntegerDateFeature, stripFeature } from './columnExpressions';
 
 const RGL = WidthProvider(GridLayout);
@@ -432,11 +432,10 @@ const ChartRendererInner: React.FC<{
 }> = ({ config, data, seriesKeys, reportColors, rateUnit, rows, resolveColumnPath, getColumnPaths, report }) => {
   const chartPalette = React.useContext(ChartPalette);
   const chartDirection = React.useContext(ChartDirection);
-  const paletteSpacing = typeof config.reportPaletteSpacing === 'number'
-    ? config.reportPaletteSpacing : config.reportPaletteSpacing === 'spaced' ? 100 : 0;
+  const paletteStep = getReportPaletteStep(config);
   const colors = report
     ? getReportChartColors(config.reportPalette ?? chartPalette, reportColors?.count ?? 1,
-      (config.reportDirection ?? chartDirection) === 'reverse', paletteSpacing)
+      (config.reportDirection ?? chartDirection) === 'reverse', paletteStep)
     : CHART_COLORS;
   const colorAt = (index: number) => colors[(report ? reportColors?.indices[index] ?? index : index) % colors.length];
   const stackedReport = report && seriesKeys.length > 1;
@@ -764,7 +763,7 @@ const ChartRendererInner: React.FC<{
     const parentPosition = new Map(parentOrder.map((parent, position) => [parent, position]));
     const pieColors = rings && report
       ? getReportChartColors(config.reportPalette ?? chartPalette, parentOrder.length,
-        (config.reportDirection ?? chartDirection) === 'reverse', paletteSpacing)
+        (config.reportDirection ?? chartDirection) === 'reverse', paletteStep)
       : colors;
     const pieData = parentOrder.map((i, position) => ({
       name: fmtDimVal(String(data[i].x), config.xColumn),

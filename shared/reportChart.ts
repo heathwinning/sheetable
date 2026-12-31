@@ -9,6 +9,7 @@ const boolean = (value: unknown): value is boolean => typeof value === 'boolean'
 const oneOf = (...choices: string[]) => (value: unknown) => string(value) && choices.includes(value);
 const paletteSpacing = (value: unknown) => value === 'consecutive' || value === 'spaced'
   || (number(value) && value >= 0 && value <= 100);
+const paletteStep = (value: unknown) => Number.isSafeInteger(value) && typeof value === 'number' && value >= 1 && value <= 11;
 export const isReportScale = oneOf('off', 'range', 'zero', 'range-reversed', 'zero-reversed');
 export const isReportDirection = oneOf('normal', 'reverse');
 const arrayOf = (check: (value: unknown) => boolean) => (value: unknown) => Array.isArray(value) && value.every(check);
@@ -67,6 +68,7 @@ export function decodeReportChart(value: string): ChartConfig | undefined {
     filterValue: string,
     ...filterChecks,
     reportPalette: isReportPalette, reportDirection: isReportDirection,
+    reportPaletteStep: paletteStep,
     reportPaletteSpacing: paletteSpacing,
     reportValueScale: isReportScale, reportPercentScale: isReportScale, reportScaleTotals: boolean,
   });

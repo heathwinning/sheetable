@@ -3,7 +3,7 @@ import type { ReportPalette } from '../shared/reportPalettes';
 import { ChartDirection, ChartPalette } from './reportChartTheme';
 import Select from './Select';
 import { dialogSelectStyles } from './selectStyles';
-import { getReportChartColors, paletteGroups, reportPaletteOptions } from './reportChartColors';
+import { getReportChartColors, getReportPaletteStep, paletteGroups, reportPaletteOptions } from './reportChartColors';
 import type { ChartConfig } from './types';
 
 export function ReportChartAppearance({ config, onChange }: {
@@ -22,8 +22,7 @@ export function ReportChartAppearance({ config, onChange }: {
     { value: 'normal' as const, label: 'Standard' },
     { value: 'reverse' as const, label: 'Reversed' },
   ];
-  const paletteSpacing = typeof config.reportPaletteSpacing === 'number'
-    ? config.reportPaletteSpacing : config.reportPaletteSpacing === 'spaced' ? 100 : 0;
+  const paletteStep = getReportPaletteStep(config);
   return (
     <div className="chart-config-field">
       <label className="app-dialog-label" htmlFor="report-chart-palette">Chart palette</label>
@@ -38,7 +37,7 @@ export function ReportChartAppearance({ config, onChange }: {
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
             <span>{option.label}</span>
             <span aria-hidden="true" style={{ display: 'inline-flex', gap: 2 }}>
-              {getReportChartColors(option.value || chartPalette, 5, direction === 'reverse', paletteSpacing).slice(0, 5).map((color, index) => (
+              {getReportChartColors(option.value || chartPalette, 5, direction === 'reverse', paletteStep).slice(0, 5).map((color, index) => (
                 <span key={index} style={{ width: 11, height: 11, borderRadius: 2, backgroundColor: color }} />
               ))}
             </span>
@@ -59,13 +58,17 @@ export function ReportChartAppearance({ config, onChange }: {
         styles={dialogSelectStyles}
         onChange={option => onChange({ ...config, reportDirection: option?.value || undefined })}
       />
-      <label className="chart-config-field" htmlFor="report-chart-palette-spacing">
-        <span className="app-dialog-label">Categorical palette spacing <span className="chart-config-optional">({paletteSpacing}%)</span></span>
-        <input id="report-chart-palette-spacing" type="range" min={0} max={100} step={1}
-          value={paletteSpacing} aria-valuetext={`${paletteSpacing}% spread`}
-          onChange={event => onChange({ ...config, reportPaletteSpacing: Number(event.target.value) })} />
+      <label className="chart-config-field" htmlFor="report-chart-palette-step">
+        <span className="app-dialog-label">Categorical palette step</span>
+        <input id="report-chart-palette-step" className="app-dialog-input" type="number" min={1} max={11} step={1}
+          value={paletteStep} onChange={event => {
+            const step = Number(event.target.value);
+            if (Number.isSafeInteger(step) && step >= 1 && step <= 11) {
+              onChange({ ...config, reportPaletteStep: step, reportPaletteSpacing: undefined });
+            }
+          }} />
       </label>
-      <p className="chart-config-hint">0% uses consecutive swatches; 100% spans the full palette.</p>
+      <p className="chart-config-hint">1 uses consecutive swatches; larger steps skip colors. The step is limited to avoid repeating colors.</p>
     </div>
   );
 }

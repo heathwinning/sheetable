@@ -6,7 +6,7 @@ import * as carto from 'cartocolor';
 import { interpolateRgb, piecewise } from 'd3-interpolate';
 import tinycolor from 'tinycolor2';
 import { defaultReportPalette, isReportPalette, reportPalettes, type ReportPalette } from '../shared/reportPalettes';
-import type { ReportScale } from './types';
+import type { ChartConfig, ReportScale } from './types';
 
 export const paletteGroups = Object.entries(reportPalettes).map(([label, schemes]) => ({
   label,
@@ -17,7 +17,7 @@ export const paletteGroups = Object.entries(reportPalettes).map(([label, schemes
 export const reportPaletteOptions = paletteGroups.flatMap(group => group.options.map(option =>
   ({ ...option, label: `${group.label} · ${option.label}` })));
 
-type PaletteSampler = (count: number, spacing: number) => string[];
+type PaletteSampler = (count: number, step: number) => string[];
 
 // Studio is the darkest report paper. Keep the relative brightness of ramp
 // stops by applying the same amount of shading to the whole ramp.
@@ -42,13 +42,11 @@ function preparePalette(palette: ReportPalette): PaletteSampler {
     const swatches = scheme[maxSize];
     const colors = (palette.startsWith('cb_') ? swatches : swatches.slice(0, -1))
       .map(color => onPaper([color])[0]);
-    return (count: number, spacing: number) => {
+    return (count: number, step: number) => {
       const length = Math.min(count, colors.length);
-      const spread = Math.max(0, Math.min(100, spacing)) / 100;
-      const step = length > 1
-        ? 1 + (((colors.length - 1) / (length - 1)) - 1) * spread
-        : 0;
-      return Array.from({ length }, (_, i) => colors[Math.min(colors.length - 1, Math.round(i * step))]);
+      const maxStep = length > 1 ? Math.floor((colors.length - 1) / (length - 1)) : 1;
+      const interval = Math.min(Number.isSafeInteger(step) ? Math.max(1, step) : 1, Math.max(1, maxStep));
+      return Array.from({ length }, (_, i) => colors[i * interval]);
     };
   }
   const stops = onPaper([...scheme[7]]);
@@ -68,11 +66,23 @@ export function getReportChartColors(
   palette: ReportPalette = defaultReportPalette,
   count = 5,
   reversed = false,
-  spacing = 0,
+  step = 1,
 ): readonly string[] {
   const sample = palettes.get(isReportPalette(palette) ? palette : defaultReportPalette)!;
-  const colors = sample(Math.max(1, count), spacing);
+  const colors = sample(Math.max(1, count), step);
   return reversed ? colors.reverse() : colors;
+}
+
+export function getReportPaletteStep(config: Pick<ChartConfig, 'reportPaletteStep' | 'reportPaletteSpacing'>): number {
+  if (typeof config.reportPaletteStep === 'number' && Number.isSafeInteger(config.reportPaletteStep)
+    && config.reportPaletteStep >= 1 && config.reportPaletteStep <= 11) {
+    return config.reportPaletteStep;
+  }
+  if (config.reportPaletteSpacing === 'spaced') return 11;
+  if (typeof config.reportPaletteSpacing === 'number') {
+    return 1 + Math.round(Math.max(0, Math.min(100, config.reportPaletteSpacing)) / 10);
+  }
+  return 1;
 }
 
 // Use ColorBrewer endpoints with an independently configurable midpoint.
