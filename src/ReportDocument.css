@@ -518,10 +518,6 @@
   border-top: 3px solid var(--report-accent);
   background: var(--report-soft);
 }
-.report-paper .report-metric h2 {
-  font: 600 .875rem/1.4 system-ui, sans-serif;
-  letter-spacing: .01em;
-}
 .report-metric strong {
   display: block;
   margin-top: 6px;
