@@ -5,7 +5,6 @@ import Select from './Select';
 import FormatField from './FormatField';
 import { dimSortKey, formatChartRateSpan, getChartRollingWindow, getChartYTransform, getRateXAxisKind, hasChartAxes } from './chartData';
 import { chartRangeBounds, getChartFilters, getChartFilterValues, getChartRangeKind, getSavedChartFilters } from './chartFilters';
-import type { ChartFilterValues } from './chartFilters';
 import { ChartFilterControl } from './ChartFilterControl';
 import { ReportChartAppearance } from './ReportChartAppearance';
 import { useSheetRows } from './useSheetRows';
@@ -62,6 +61,13 @@ const AGGREGATE_GROUPS = [
 ];
 const RATE_AGGREGATE_OPTIONS = AGGREGATE_LABELS.map(({ aggregate, label }) => ({ value: aggregate, label }));
 
+const LEGEND_ORDER_OPTIONS = [
+  { value: '', label: 'A–Z' },
+  { value: 'desc', label: 'Z–A' },
+  { value: 'plot', label: 'Plot order' },
+  { value: 'reverse', label: 'Reverse plot order' },
+] as const;
+
 const DIM_SORT_OPTIONS = [
   { value: 'none', label: 'None' },
   { value: 'asc', label: '↓ Ascending' },
@@ -76,8 +82,9 @@ const DimConfigGrid: FC<{
 }> = ({ dims, sorts, colPaths, onChange }) => (
   <div className="chart-config-dimensions">
     {dims.map((dim, index) => (
-      <div key={index} className="chart-config-dimension">
-        <div className="chart-config-dimension-column">
+      <div key={index} className="chart-config-dimension" role="group" aria-label={`Dimension ${index + 1}`}>
+        <div className="chart-config-field">
+          <div className="app-dialog-label">Column</div>
           <ColumnExpressionSelect
             columns={colPaths}
             value={dim}
@@ -85,7 +92,8 @@ const DimConfigGrid: FC<{
             onChange={expression => onChange(dims.map((value, position) => position === index ? expression : value), sorts)}
           />
         </div>
-        <div>
+        <div className="chart-config-field">
+          <div className="app-dialog-label">Sort</div>
           <Select
             styles={dialogSelectStyles}
             aria-label={'Sort dimension ' + (index + 1)}
@@ -97,7 +105,7 @@ const DimConfigGrid: FC<{
         </div>
         <button
           type="button"
-          className="btn-secondary btn-sm chart-config-dimension-remove"
+          className="btn-secondary btn-sm chart-config-remove"
           aria-label={'Remove dimension ' + (index + 1)}
           onClick={() => onChange(dims.filter((_, position) => position !== index), dims.flatMap((_, position) => position === index ? [] : [sorts[position] ?? 'none']))}
         >×</button>
@@ -123,41 +131,6 @@ const FILTER_TYPE_OPTIONS: { value: ChartFilterType; label: string }[] = [
   { value: 'single', label: 'Single select' },
   { value: 'range', label: 'Range' },
 ];
-
-function ReportFilterValuesEditor({ state, config, columns, onChange }: {
-  state: UseAppStateReturn;
-  config: ChartConfig;
-  columns: { path: string; label: string; type?: string }[];
-  onChange: (values: ChartFilterValues) => void;
-}) {
-  const rows = useSheetRows(state, state.tableIds.includes(config.table) ? [config.table] : []);
-  const filters = getChartFilters(config, columns);
-  if (rows.error) return <p role="alert">{rows.error} <button type="button" className="btn-secondary btn-sm" onClick={rows.retry}>Retry</button></p>;
-  if (!state.bookReady || rows.loading) return <p role="status">Loading filter values…</p>;
-  if (!state.tableIds.includes(config.table)) return <p role="status">Table data is unavailable.</p>;
-  return (
-    <div className="chart-config-field">
-      <div className="app-dialog-label">Fixed filter values</div>
-      <p className="chart-config-hint">Choose the values to include in this report chart. Leave a filter empty to include all values.</p>
-      {filters.map(filter => {
-        const options = filter.type === 'range' ? [] : getChartFilterValues(
-          state.getRows(config.table), filter, state.resolveColumnPath, config.table,
-        ).sort((a, b) => dimSortKey(a, filter.expression).localeCompare(dimSortKey(b, filter.expression)));
-        return (
-          <div className="chart-config-field" key={filter.key}>
-            <div className="app-dialog-label">{filter.label}</div>
-            <ChartFilterControl
-              filter={filter}
-              value={config.reportFilters?.[filter.key]}
-              options={options}
-              onChange={value => onChange({ ...config.reportFilters, [filter.key]: value })}
-            />
-          </div>
-        );
-      })}
-    </div>
-  );
-}
 
 type ChartConfigFieldsProps = {
   config: ChartConfig;
@@ -245,6 +218,13 @@ function ChartConfigEditor(props: ChartConfigModalProps | ReportChartConfigProps
     isTableType, hasAxes, yTransform, isRolling, usesRateAxis, rollingWindow, rateXAxisKind, invalidRate,
     needsYCol, showComparison, reportFilters, saveable,
   } = chartValidation(draft, allPaths, !!reportState);
+  const filterRows = useSheetRows(reportState, reportFilters.length && tableIds.includes(draft.table) ? [draft.table] : []);
+  const filterStatus = reportState && reportFilters.length > 0 && (
+    filterRows.error ? <p role="alert">{filterRows.error} <button type="button" className="btn-secondary btn-sm" onClick={filterRows.retry}>Retry</button></p>
+      : !reportState.bookReady || filterRows.loading ? <p role="status">Loading filter values…</p>
+      : !tableIds.includes(draft.table) ? <p role="status">Table data is unavailable.</p>
+      : null
+  );
   const isLegacyStacked = (draft.type as string) === 'area-stacked';
   const canStack = draft.type === 'bar' || draft.type === 'area' || isLegacyStacked;
   const canGroup = canStack || draft.type === 'line';
@@ -306,6 +286,20 @@ function ChartConfigEditor(props: ChartConfigModalProps | ReportChartConfigProps
       setConfiguringRate(awaitingRateX);
     }
   };
+
+  const legendOrder = (
+    <div className="chart-config-field">
+      <label className="app-dialog-label" htmlFor={id + '-legend-order'}>Legend order</label>
+      <Select
+        inputId={id + '-legend-order'}
+        styles={dialogSelectStyles}
+        isSearchable={false}
+        options={LEGEND_ORDER_OPTIONS}
+        value={LEGEND_ORDER_OPTIONS.find(option => option.value === (draft.legendOrder ?? ''))}
+        onChange={option => set('legendOrder', option?.value || undefined)}
+      />
+    </div>
+  );
 
   const fields = (
     <div className="chart-config-body">
@@ -416,6 +410,7 @@ function ChartConfigEditor(props: ChartConfigModalProps | ReportChartConfigProps
                 }}
               />
             </div>
+            {draft.type === 'pie' && legendOrder}
             {hasAxes && (
               <div className="chart-config-field">
                 <label className="app-dialog-label" htmlFor={id + '-x-label'}>X axis label <span className="chart-config-optional">(optional)</span></label>
@@ -517,19 +512,22 @@ function ChartConfigEditor(props: ChartConfigModalProps | ReportChartConfigProps
       {canGroup && (
         <section className="chart-config-section" aria-labelledby={id + '-series'}>
           <h3 id={id + '-series'}>Series</h3>
-          <div className="chart-config-field">
-            <div className="app-dialog-label">Group by <span className="chart-config-optional">(optional)</span></div>
-            <ColumnExpressionSelect
-              columns={allPaths}
-              value={draft.groupBy ?? ''}
-              label="Group by"
-              placeholder="None"
-              onChange={expression => {
-                const groupBy = expression || undefined;
-                set('groupBy', groupBy);
-                continueRateConfig(draft.xColumn, groupBy);
-              }}
-            />
+          <div className="chart-config-pair">
+            <div className="chart-config-field">
+              <div className="app-dialog-label">Group by <span className="chart-config-optional">(optional)</span></div>
+              <ColumnExpressionSelect
+                columns={allPaths}
+                value={draft.groupBy ?? ''}
+                label="Group by"
+                placeholder="None"
+                onChange={expression => {
+                  const groupBy = expression || undefined;
+                  set('groupBy', groupBy);
+                  continueRateConfig(draft.xColumn, groupBy);
+                }}
+              />
+            </div>
+            {draft.groupBy && legendOrder}
           </div>
           {canStack && (
             <label className="chart-config-checkbox">
@@ -553,17 +551,25 @@ function ChartConfigEditor(props: ChartConfigModalProps | ReportChartConfigProps
       {reportState && <ReportChartAppearance config={draft} onChange={setDraft} />}
       <section className="chart-config-section" aria-labelledby={id + '-filters'}>
         <div className="chart-config-filters-header">
-          <h3 id={id + '-filters'}>{reportState ? 'Fixed data filters' : 'Filters'} <span className="chart-config-optional">(optional)</span></h3>
+          <h3 id={id + '-filters'}>{reportState ? 'Fixed filters' : 'Filters'} <span className="chart-config-optional">(optional)</span></h3>
           <button
             type="button"
             className="btn-secondary btn-sm"
             onClick={() => setDraft(d => ({ ...d, filters: [...(d.filters ?? []), { column: '' }] }))}
           >+ Add filter</button>
         </div>
-        {reportState && <p className="chart-config-hint">Choose a column to select its values or range. These filters apply to input rows before aggregation and are fixed for report viewers.</p>}
-        {(draft.filters ?? []).map((f, i) => (
-          <div key={i} className="chart-config-filter">
-            <div className="chart-config-pair">
+        {reportState && <p className="chart-config-hint">Filters apply before aggregation and are fixed for viewers. Leave a filter empty to include all values.</p>}
+        {filterStatus}
+        {(draft.filters ?? []).map((f, i) => {
+          const rangeKind = getChartRangeKind(f.column, allPaths);
+          const type = f.type === 'range' && !rangeKind ? 'multi' : f.type ?? 'multi';
+          const filter = reportFilters.find(item => item.expression === f.column && item.type === type);
+          const options = reportState && !filterStatus && filter && filter.type !== 'range'
+            ? getChartFilterValues(reportState.getRows(draft.table), filter, reportState.resolveColumnPath, draft.table)
+              .sort((a, b) => dimSortKey(a, filter.expression).localeCompare(dimSortKey(b, filter.expression)))
+            : [];
+          return (
+            <div key={i} className="chart-config-filter" role="group" aria-label={`Filter ${i + 1}`}>
               <div className="chart-config-field">
                 <div className="app-dialog-label">Column</div>
                 <ColumnExpressionSelect
@@ -582,29 +588,33 @@ function ChartConfigEditor(props: ChartConfigModalProps | ReportChartConfigProps
                   isSearchable={false}
                   tabSelectsValue={false}
                   options={FILTER_TYPE_OPTIONS}
-                  isOptionDisabled={option => option.value === 'range' && !getChartRangeKind(f.column, allPaths)}
-                  value={FILTER_TYPE_OPTIONS.find(option => option.value ===
-                    (f.type === 'range' && !getChartRangeKind(f.column, allPaths) ? 'multi' : f.type ?? 'multi'))}
+                  isOptionDisabled={option => option.value === 'range' && !rangeKind}
+                  value={FILTER_TYPE_OPTIONS.find(option => option.value === type)}
                   onChange={option => { if (option) changeFilter(i, { type: option.value }); }}
                 />
               </div>
+              <button
+                type="button"
+                className="btn-secondary btn-sm chart-config-remove"
+                aria-label={'Remove filter ' + (i + 1)}
+                onClick={() => setDraft(d => pruneReportFilters({ ...d, filters: (d.filters ?? []).filter((_, j) => j !== i) }))}
+              >×</button>
+              {filter && !filterStatus && (
+                <div className="chart-config-field chart-config-filter-values">
+                  <div className="app-dialog-label">{type === 'range' ? 'Range' : type === 'single' ? 'Value' : 'Values'}</div>
+                  <ChartFilterControl
+                    key={filter.key}
+                    showColumn={false}
+                    filter={filter}
+                    value={draft.reportFilters?.[filter.key]}
+                    options={options}
+                    onChange={value => set('reportFilters', { ...draft.reportFilters, [filter.key]: value })}
+                  />
+                </div>
+              )}
             </div>
-            <button
-              type="button"
-              className="app-dialog-close"
-              aria-label={'Remove filter ' + (i + 1)}
-              onClick={() => setDraft(d => pruneReportFilters({ ...d, filters: (d.filters ?? []).filter((_, j) => j !== i) }))}
-            >×</button>
-          </div>
-        ))}
-        {reportState && reportFilters.length > 0 && (
-          <ReportFilterValuesEditor
-            state={reportState}
-            config={draft}
-            columns={allPaths}
-            onChange={reportFilters => setDraft(d => ({ ...d, reportFilters }))}
-          />
-        )}
+          );
+        })}
       </section>
     </div>
   );

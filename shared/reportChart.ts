@@ -36,7 +36,8 @@ export function decodeReportChart(value: string): ChartConfig | undefined {
     || !oneOf('bar', 'line', 'area', 'pie', 'scatter', 'table')(chart.type)
     || !oneOf('sum', 'count', 'avg', 'min', 'max', 'none')(chart.aggregate)) return undefined;
   const valid = optional(chart, {
-    groupBy: string, yTransform: oneOf('cumulative', 'rate', 'rolling', 'median'),
+    groupBy: string, legendOrder: oneOf('plot', 'reverse', 'desc'),
+    yTransform: oneOf('cumulative', 'rate', 'rolling', 'median'),
     rateXStep: span, rollingWindow: smoothing, medianWindow: number, rateSmoothing: smoothing,
     rateSource: oneOf('cumulative-sum'), cumulativeY: boolean, xLabel: string, yLabel: string,
     tableRows: arrayOf(string), tableColumns: arrayOf(string), tableTotalPosition: oneOf('start', 'end', 'none'),

@@ -7,8 +7,9 @@ import { dialogSelectStyles } from './selectStyles';
 
 const EMPTY_RANGE: ChartRange = { from: '', through: '' };
 
-export function ChartFilterControl({ filter, value, options, onChange }: {
+export function ChartFilterControl({ filter, value, options, onChange, showColumn = true }: {
   filter: ChartFilter;
+  showColumn?: boolean;
   value: ChartFilterValue | undefined;
   options: string[];
   onChange: (value: ChartFilterValue) => void;
@@ -28,7 +29,7 @@ export function ChartFilterControl({ filter, value, options, onChange }: {
         options={options.map(toOption)}
         onChange={selection => onChange({ values: !selection ? []
           : 'value' in selection ? [selection.value] : selection.map(option => option.value) })}
-        placeholder={filter.label}
+        placeholder={showColumn ? filter.label : 'All values'}
         isClearable
       />
     );
@@ -45,7 +46,7 @@ export function ChartFilterControl({ filter, value, options, onChange }: {
         aria-haspopup="dialog"
         aria-label={`Filter ${filter.label} by range${summary ? ` (${summary})` : ''}`}
         onClick={() => setRangeOpen(true)}
-      >{filter.label}{summary && ` (${summary})`}</button>
+      >{showColumn ? filter.label + (summary ? ` (${summary})` : '') : summary || 'Set range…'}</button>
       {rangeOpen && (
         <ChartRangeDialog
           label={filter.label}

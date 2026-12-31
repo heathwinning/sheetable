@@ -1275,6 +1275,7 @@ body {
   border-top: 1px solid var(--color-border);
 }
 .chart-config-body {
+  container: chart-config / inline-size;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -1291,8 +1292,8 @@ body {
 }
 .chart-config-pair {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  gap: 10px 16px;
 }
 .chart-config-pair > :only-child { grid-column: 1 / -1; }
 .chart-config-dialog .app-dialog-input { margin: 0; }
@@ -1315,25 +1316,31 @@ body {
   justify-content: space-between;
   gap: 8px;
 }
-.chart-config-filter {
+.chart-config-filter,
+.chart-config-dimension {
   display: grid;
-  align-items: end;
   grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
   gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
 }
-.chart-config-filter .app-dialog-close { min-height: 34px; }
+.chart-config-filter-values { grid-column: 1 / -1; }
+.chart-config-remove { min-width: 36px; min-height: 38px; font-size: 16px; }
+@container chart-config (width < 420px) {
+  .chart-config-filter > :first-child,
+  .chart-config-dimension > :first-child { grid-column: 1 / -1; }
+  .format-field-controls { grid-template-columns: minmax(0, 1fr); }
+}
+@container chart-config (width >= 420px) {
+  .chart-config-filter,
+  .chart-config-dimension { grid-template-columns: minmax(0, 1fr) 150px auto; }
+}
 .chart-filter-controls { display: flex; flex-wrap: wrap; gap: 6px; }
 .chart-filter-controls > * { min-width: 0; max-width: 100%; }
 .chart-range-filter { min-height: 34px; max-width: 100%; overflow-wrap: anywhere; }
 .chart-config-dimensions { display: flex; flex-direction: column; gap: 8px; }
-.chart-config-dimension {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 6px;
-}
-.chart-config-dimension-column { grid-column: 1 / -1; }
-.chart-config-dimension-remove { min-height: 34px; }
 .chart-config-dimension-add { align-self: flex-start; }
 
 .app-dialog.chart-option-dialog {
@@ -1347,12 +1354,6 @@ body {
 .chart-option-dialog::backdrop { background: rgba(0, 0, 0, 0.4); }
 .chart-option-dialog .app-dialog-input { margin: 0; }
 .chart-option-dialog .app-dialog-btn:disabled { @apply cursor-not-allowed opacity-50; }
-
-@media (min-width: 601px) {
-  .chart-config-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .chart-config-dimension { grid-template-columns: minmax(0, 1fr) 120px auto; }
-  .chart-config-dimension-column { grid-column: auto; }
-}
 
 /* ============================================================
    Add Sheet Menu
@@ -2075,8 +2076,4 @@ body {
   overflow: visible;
   padding: 0;
 }
-.chart-config-inline .chart-config-pair { grid-template-columns: minmax(0, 1fr); }
-.chart-config-inline .chart-config-dimension { grid-template-columns: minmax(0, 1fr) auto; }
-.chart-config-inline .chart-config-dimension-column { grid-column: 1 / -1; }
 .chart-config-inline .app-dialog-input { margin: 0; min-width: 0; }
-.chart-config-inline .format-field-controls { grid-template-columns: minmax(0, 1fr); }

@@ -121,6 +121,7 @@ export interface ChartConfig {
   xColumn: string;
   yColumn: string;
   groupBy?: string;
+  legendOrder?: 'plot' | 'reverse' | 'desc';
   aggregate: AggregateFunc;
   yTransform?: 'cumulative' | 'rate' | 'rolling' | 'median';
   rateXStep?: ChartRateSpan;

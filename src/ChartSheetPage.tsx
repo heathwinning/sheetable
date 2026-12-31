@@ -9,7 +9,7 @@ import 'react-grid-layout/css/styles.css';
 import 'react-resizable/css/styles.css';
 import {
   BarChart, Bar, LineChart, Line, AreaChart, Area, PieChart, Pie, Cell,
-  ScatterChart, Scatter, XAxis, YAxis, CartesianGrid, Tooltip, Legend,
+  ScatterChart, Scatter, XAxis, YAxis, CartesianGrid, Tooltip, Legend, type LegendPayload,
   ResponsiveContainer, useChartWidth, useChartHeight,
 } from 'recharts';
 import { AgGridReact } from 'ag-grid-react';
@@ -360,11 +360,25 @@ function ReportPivotTable({ config, colDefs, rowData, totalRow }: {
 
 // ── Chart Renderer ────────────────────────────────────────────────────────────
 
-function ReportLegend({ count }: { count: number }) {
+function ChartLegend({ labels, order, report }: {
+  labels: string[];
+  order: ChartConfig['legendOrder'];
+  report?: boolean;
+}) {
   const width = useChartWidth() ?? 0;
   const height = useChartHeight() ?? 0;
-  const side = width >= 360 && count * 30 <= height;
+  // Recharts sorts by label by default. Rank the displayed labels explicitly
+  // for plot order, since legend payload registration can change on rerender.
+  const itemSorter = useMemo(() => {
+    if (!order) return 'value' as const;
+    const sorted = order === 'desc' ? labels.toSorted() : labels;
+    const ranks = new Map(sorted.map((label, index) => [label, order === 'plot' ? index : -index]));
+    return (item: LegendPayload) => ranks.get(item.value ?? '') ?? 0;
+  }, [labels, order]);
+  if (!report) return <Legend itemSorter={itemSorter} />;
+  const side = width >= 360 && labels.length * 30 <= height;
   return <Legend
+    itemSorter={itemSorter}
     layout={side ? 'vertical' : 'horizontal'}
     align={side ? 'right' : 'center'}
     verticalAlign={side ? 'middle' : 'bottom'}
@@ -396,7 +410,6 @@ const ChartRendererInner: React.FC<{
     : CHART_COLORS;
   const colorAt = (index: number) => colors[(report ? reportColors?.indices[index] ?? index : index) % colors.length];
   const stackedReport = report && seriesKeys.length > 1;
-  const legend = report ? <ReportLegend count={config.type === 'pie' ? data.length : seriesKeys.length} /> : <Legend />;
   const outline = report ? { stroke: 'var(--report-ink)', strokeOpacity: 0.35, strokeWidth: 0.8 } : {};
   if (config.type === 'table') {
     const rowDims = config.tableRows?.length ? config.tableRows : (config.xColumn ? [config.xColumn] : []);
@@ -672,7 +685,7 @@ const ChartRendererInner: React.FC<{
             {pieData.map((entry, i) => <Cell key={i} fill={entry.fill} />)}
           </Pie>
           <Tooltip formatter={tooltipFormatter} contentStyle={tooltipStyle} />
-          {legend}
+          <ChartLegend labels={pieData.map(entry => entry.name)} order={config.legendOrder} report={report} />
         </PieChart>
       </ResponsiveContainer>
     );
@@ -695,6 +708,9 @@ const ChartRendererInner: React.FC<{
     );
   }
 
+  const legend = seriesKeys.length > 1 && (
+    <ChartLegend labels={seriesKeys.map(seriesName)} order={config.legendOrder} report={report} />
+  );
   if (config.type === 'bar') {
     return (
       <ResponsiveContainer width="100%" height="100%">
@@ -703,7 +719,7 @@ const ChartRendererInner: React.FC<{
           {xAxis}
           <YAxis tick={{ fontSize: 11, fill: 'var(--color-text)' }} stroke="var(--color-border)" allowDecimals={isRate} label={yAxisLabel} tickFormatter={yTickFormatter} />
           <Tooltip formatter={tooltipFormatter} labelFormatter={tooltipLabelFormatter} contentStyle={tooltipStyle} cursor={false} />
-          {seriesKeys.length > 1 && legend}
+          {legend}
           {seriesKeys.map((k, i) => (
             <Bar key={k} isAnimationActive={false} dataKey={`values[${i}]`} name={seriesName(k)}
               fill={colorAt(i)} {...outline} radius={config.stacked ? undefined : [3, 3, 0, 0]}
@@ -722,7 +738,7 @@ const ChartRendererInner: React.FC<{
           {xAxis}
           <YAxis tick={{ fontSize: 11, fill: 'var(--color-text)' }} stroke="var(--color-border)" allowDecimals={isRate} label={yAxisLabel} tickFormatter={yTickFormatter} />
           <Tooltip formatter={tooltipFormatter} labelFormatter={tooltipLabelFormatter} contentStyle={tooltipStyle} />
-          {seriesKeys.length > 1 && legend}
+          {legend}
           {seriesKeys.map((k, i) => (
             <Line
               key={k}
@@ -750,7 +766,7 @@ const ChartRendererInner: React.FC<{
         {xAxis}
         <YAxis tick={{ fontSize: 11, fill: 'var(--color-text)' }} stroke="var(--color-border)" allowDecimals={isRate} label={yAxisLabel} tickFormatter={yTickFormatter} />
         <Tooltip formatter={tooltipFormatter} labelFormatter={tooltipLabelFormatter} contentStyle={tooltipStyle} />
-        {seriesKeys.length > 1 && legend}
+        {legend}
         {seriesKeys.map((k, i) => (
           <Area
             key={k}

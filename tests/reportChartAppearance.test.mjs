@@ -350,3 +350,28 @@ test('table context applies formatting to an individual pivot column', () => {
     assert.deepEqual(colored.map(match => match[2]), ['20', '40']);
   }
 });
+
+test('report filter groups keep fixed values with their columns across an unfinished filter', async () => {
+  const { ReportChartConfig } = await server.ssrLoadModule('/src/ChartConfigModal.tsx');
+  const { getChartFilters } = await server.ssrLoadModule('/src/chartFilters.ts');
+  const columns = [
+    { path: 'region', label: 'Region', type: 'text' },
+    { path: 'amount', label: 'Amount', type: 'decimal' },
+  ];
+  const config = {
+    id: 'sales', type: 'bar', table: 'sales', xColumn: 'region', yColumn: 'amount', aggregate: 'sum',
+    filters: [{ column: 'region' }, { column: '' }, { column: 'amount', type: 'range' }],
+  };
+  const [region, amount] = getChartFilters(config, columns);
+  config.reportFilters = { [region.key]: { values: ['East'] }, [amount.key]: { from: '10', through: '20' } };
+  const tableIds = ['sales'];
+  const html = renderToStaticMarkup(React.createElement(ReportChartConfig, {
+    config, tableIds, getColumnPaths: () => columns, value: '', onChange: () => {},
+    reportState: { tableIds, bookReady: true, getRequiredTables: roots => roots, hasRows: () => true, getRows: () => [] },
+  }));
+  const groups = html.split(/role="group" aria-label="Filter \d+"/).slice(1);
+  assert.equal(groups.length, 3);
+  assert.match(groups[0], />East</);
+  assert.doesNotMatch(groups[1], />East<|Filter Amount by range/);
+  assert.match(groups[2], /Filter Amount by range \(10 to 20\)/);
+});

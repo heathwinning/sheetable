@@ -31,6 +31,20 @@ test('legacy links and empty selections remain valid', () => {
   }
 });
 
+test('legend order round trips through report validation', () => {
+  const groupedChart = { ...chart, type: 'bar', groupBy: 'Region' };
+  for (const config of [groupedChart, ...['plot', 'reverse', 'desc'].map(legendOrder => ({ ...groupedChart, legendOrder }))]) {
+    const encoded = encodeReportChart(config);
+    assert.deepEqual(decodeReportChart(encoded), config);
+    assert.equal(isReportDefinition(definition([block(encoded)])), true);
+  }
+  for (const legendOrder of ['default', null, 1]) {
+    const encoded = encodeReportChart({ ...groupedChart, legendOrder });
+    assert.equal(decodeReportChart(encoded), undefined);
+    assert.equal(isReportDefinition(definition([block(encoded)])), false);
+  }
+});
+
 test('legacy ranking properties do not invalidate embedded charts', () => {
   for (const tableChangeRanking of [{ order: 'magnitude', limit: 5 }, { order: 'unknown' }]) {
     const encoded = encodeReportChart({ ...chart, tableChangeRanking });
