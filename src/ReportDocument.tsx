@@ -1,7 +1,10 @@
 import { metricAggregates } from '../shared/reportTypes';
 import { metricValue, reportNumber } from './reportMetric';
 import { fsum } from 'd3-array';
-import { getColumnDisplayFormat } from './columnDisplayFormat';
+import { ChartFilterFields } from './ChartFilterFields';
+import FormatField from './FormatField';
+import { previewChartValueFormat } from './chartFormat';
+import { getColumnFormatPresets, getColumnDisplayFormat } from './columnDisplayFormat';
 import { decodeReportChart, encodeReportChart } from '../shared/reportChart';
 import { useDialog } from './DialogProvider';
 import { ReportChartConfig } from './ChartConfigModal';
@@ -315,6 +318,18 @@ function enableControls(element: HTMLElement | null) {
 
 const metricLabels = { count: 'Row count', sum: 'Sum', avg: 'Average', min: 'Minimum', max: 'Maximum' };
 
+function MetricTableField({ value }: { value: string }) {
+  const getPuck = useGetPuck();
+  return <TableField value={value} onChange={table => {
+    const { selectedItem, getSelectorForId, dispatch } = getPuck();
+    if (selectedItem?.type !== 'Metric') return;
+    const selector = getSelectorForId(selectedItem.props.id);
+    if (!selector) return;
+    dispatch({ type: 'replace', destinationIndex: selector.index, destinationZone: selector.zone,
+      data: { type: 'Metric', props: { ...selectedItem.props, table, filtering: {} } } });
+  }} />;
+}
+
 function MetricColumnField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const { state } = useReport();
   const selected = useReportPuck(({ selectedItem }) => selectedItem);
@@ -331,7 +346,25 @@ function MetricColumnField({ value, onChange }: { value: string; onChange: (valu
   );
 }
 
-function ReportMetric({ title, table, aggregate, column }: ReportBlocks['Metric']) {
+function MetricFilters({ value, onChange }: {
+  value: ReportBlocks['Metric']['filtering'];
+  onChange: (value: NonNullable<ReportBlocks['Metric']['filtering']>) => void;
+}) {
+  const { state } = useReport();
+  const selected = useReportPuck(({ selectedItem }) => selectedItem);
+  if (selected?.type !== 'Metric' || !selected.props.table) return null;
+  return (
+    <div className="chart-config-inline">
+      <div className="chart-config-body">
+        <ChartFilterFields draft={{ ...value, table: selected.props.table }} onChange={changes => onChange({ ...value, ...changes })}
+          reportState={state} tableIds={state.tableIds} getColumnPaths={state.getColumnPaths} />
+      </div>
+    </div>
+  );
+}
+
+function ReportMetric(props: ReportBlocks['Metric']) {
+  const { title, table, aggregate, column } = props;
   const { state } = useReport();
   const result = useSheetRows(state, table ? [table] : []);
   const schema = state.getSchema(table);
@@ -346,7 +379,7 @@ function ReportMetric({ title, table, aggregate, column }: ReportBlocks['Metric'
   return (
     <section className="report-metric">
       <h2>{title || `${metricLabels[aggregate]} · ${label}`}</h2>
-      <strong>{metricValue(state, table, aggregate, source)}</strong>
+      <strong>{metricValue(state, props, source)}</strong>
     </section>
   );
 }
@@ -617,9 +650,21 @@ const config: ReportConfig = {
         ? { props: { ...data.props, table: metadata.workbook.tableIds[0] ?? '' } } : data,
       fields: {
         title: { type: 'text', label: 'Heading' },
-        table: { type: 'custom', label: 'Workbook table', render: ({ value, onChange }) => <TableField value={value} onChange={onChange} /> },
+        table: { type: 'custom', label: 'Workbook table', render: ({ value }) => <MetricTableField value={value} /> },
         aggregate: { type: 'select', label: 'Calculation', options: metricAggregates.map(value => ({ value, label: metricLabels[value] })) },
         column: { type: 'custom', render: ({ value, onChange }) => <MetricColumnField value={value} onChange={onChange} /> },
+        valueFormat: {
+          type: 'custom',
+          render: ({ value = '', onChange }) => (
+            <div className="chart-config-inline">
+              <div className="chart-config-body">
+                <FormatField label="Value display format" value={value} options={getColumnFormatPresets('decimal')}
+                  onChange={onChange} preview={previewChartValueFormat(value)} placeholder="e.g. {value/1000:.2f} kg" />
+              </div>
+            </div>
+          ),
+        },
+        filtering: { type: 'custom', render: ({ value, onChange }) => <MetricFilters value={value} onChange={onChange} /> },
       },
       render: props => <ReportMetric {...props} />,
     },

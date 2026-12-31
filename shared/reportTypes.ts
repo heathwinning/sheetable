@@ -2,7 +2,7 @@ import { isReportPalette, type ReportPalette } from './reportPalettes';
 import type { Data } from '@puckeditor/core';
 import type { ReportGridProps } from './reportGrid';
 import type { ReportDirection, ReportScale } from '../src/types';
-import { decodeReportChart, isReportDirection, isReportScale } from './reportChart';
+import { decodeReportChart, isReportFilterSettings, type ReportFilterSettings, isReportDirection, isReportScale } from './reportChart';
 import { isReportGridLayout, REPORT_GRID_CHILD_TYPES, REPORT_GRID_LIMIT, reportGridCell, reportGridCells } from './reportGrid';
 
 export type SheetType = 'table' | 'chart' | 'view' | 'report';
@@ -41,7 +41,7 @@ export type ReportBlocks = {
   Callout: { body: string };
   Table: ReportTableOptions & { showTotalRow?: boolean; title: string; table: string; valueScale?: ReportScale; scaleColumn?: string };
   Chart: ReportTableOptions & { title: string; chart: string };
-  Metric: { title: string; table: string; column: string; aggregate: MetricAggregate };
+  Metric: { title: string; table: string; column: string; aggregate: MetricAggregate; filtering?: ReportFilterSettings; valueFormat?: string };
   Grid: ReportGridProps;
   PageBreak: Record<never, never>;
 };
@@ -80,8 +80,10 @@ function isBlock(block: unknown, ids: Set<string>, count: { value: number }, nes
   if (typeof id !== 'string' || !id || id.length > 120 || ids.has(id)) return false;
   ids.add(id);
   if (block.type === 'Metric') {
-    const { title, table, column, aggregate } = block.props;
-    return isReportProps(block.props) && typeof title === 'string' && typeof table === 'string'
+    const { filtering, ...props } = block.props;
+    const { title, table, column, aggregate } = props;
+    return (filtering === undefined || isReportFilterSettings(filtering))
+      && isReportProps(props) && typeof title === 'string' && typeof table === 'string'
       && typeof column === 'string' && typeof aggregate === 'string'
       && (metricAggregates as readonly string[]).includes(aggregate);
   }

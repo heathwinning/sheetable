@@ -21,6 +21,16 @@ const filterValues = (value: unknown) => isRecord(value) && Object.values(value)
     ? arrayOf(string)(selection.values)
     : string(selection.from) && string(selection.through)));
 
+export type ReportFilterSettings = Pick<ChartConfig, 'filters' | 'reportFilters'>;
+const filterChecks = {
+  filters: arrayOf(v => isRecord(v) && string(v.column) && optional(v, { type: oneOf('multi', 'single', 'range') })),
+  reportFilters: filterValues,
+};
+
+export function isReportFilterSettings(value: unknown): value is ReportFilterSettings {
+  return isRecord(value) && optional(value, filterChecks);
+}
+
 /** Embedded charts are stored in the existing Chart.chart string property. */
 export function encodeReportChart(config: ChartConfig): string {
   return JSON.stringify(config);
@@ -53,10 +63,9 @@ export function decodeReportChart(value: string): ChartConfig | undefined {
     stacked: boolean, filterColumn: string,
     filterOperator: oneOf('eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'contains', 'is_empty', 'is_not_empty'),
     filterValue: string,
-    filters: arrayOf(v => isRecord(v) && string(v.column) && optional(v, { type: oneOf('multi', 'single', 'range') })),
+    ...filterChecks,
     reportPalette: isReportPalette, reportDirection: isReportDirection,
     reportValueScale: isReportScale, reportPercentScale: isReportScale, reportScaleTotals: boolean,
-    reportFilters: filterValues,
   });
   return valid ? chart as unknown as ChartConfig : undefined;
 }

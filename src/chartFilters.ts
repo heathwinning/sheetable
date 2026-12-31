@@ -32,12 +32,12 @@ function filterKey(table: string, expression: string, input: FilterInput): strin
   return JSON.stringify([table, expression, input.type, input.type === 'range' ? input.kind : null]);
 }
 
-export function getSavedChartFilters(chart: ChartConfig): ChartFilterConfig[] {
+export function getSavedChartFilters(chart: Pick<ChartConfig, 'filters' | 'filterColumn'>): ChartFilterConfig[] {
   if (chart.filters?.some(filter => filter.column)) return chart.filters;
   return chart.filterColumn ? [{ column: chart.filterColumn }] : chart.filters ?? [];
 }
 
-export function getChartFilters(chart: ChartConfig, columns: ColumnPath[]): ChartFilter[] {
+export function getChartFilters(chart: Pick<ChartConfig, 'table' | 'filters' | 'filterColumn'>, columns: ColumnPath[]): ChartFilter[] {
   const filters = new Map<string, ChartFilter>();
   for (const { column: expression, type } of getSavedChartFilters(chart)) {
     if (!expression) continue;
@@ -49,6 +49,17 @@ export function getChartFilters(chart: ChartConfig, columns: ColumnPath[]): Char
     filters.set(key, { ...input, key, expression, label });
   }
   return [...filters.values()];
+}
+
+export function validReportFilters(
+  draft: Pick<ChartConfig, 'table' | 'filters' | 'filterColumn' | 'reportFilters'>,
+  columns: ColumnPath[],
+): boolean {
+  if (!(draft.filters ?? []).every(filter => !!filter.column)) return false;
+  return getChartFilters(draft, columns).every(filter => {
+    const value = draft.reportFilters?.[filter.key];
+    return filter.type !== 'range' || !value || 'values' in value || !!chartRangeBounds(value, filter.kind);
+  });
 }
 
 export function getInitialChartFilterValues(charts: ChartConfig[]): Record<string, ChartFilterValues> {
