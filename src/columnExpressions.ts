@@ -56,6 +56,7 @@ export function formatColumnExpression(expression: string, columns: ColumnPath[]
 }
 
 const MONTH_NAME_FORMAT = new Intl.DateTimeFormat(undefined, { month: 'long' });
+const SHORT_MONTH_NAME_FORMAT = new Intl.DateTimeFormat(undefined, { month: 'short' });
 const WEEKDAY_NAME_FORMAT = new Intl.DateTimeFormat(undefined, { weekday: 'long' });
 const MONTH_DAY_FORMAT = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
 // A leap year gives February 29 its own position and keeps March 1 aligned across years.
@@ -80,7 +81,7 @@ export function applyDateFeature(raw: string, feature: DateFeature): string | nu
     case 'quarter': return `Q${Math.ceil((date.getMonth() + 1) / 3)}`;
     case 'yearmonth': return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-01`;
     case 'month': return MONTH_NAME_FORMAT.format(date);
-    case 'monthshort': return new Intl.DateTimeFormat(undefined, { month: 'short' }).format(date);
+    case 'monthshort': return SHORT_MONTH_NAME_FORMAT.format(date);
     case 'monthnum': return date.getMonth() + 1;
     case 'week': return differenceInCalendarWeeks(date, startOfYear(date), { weekStartsOn: 0 }) + 1;
     case 'weekofmonth': return getWeekOfMonth(date, { weekStartsOn: 0 });

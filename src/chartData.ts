@@ -96,12 +96,15 @@ export function getReportColorIndices(
   };
 }
 
-// MONTH_ORDER maps locale month names (any locale) to their 1-based number for sorting
-const MONTH_ORDER: Record<string, number> = {};
-for (let m = 0; m < 12; m++) {
-  const name = new Date(2000, m, 1).toLocaleString('default', { month: 'long' }).toLowerCase();
-  MONTH_ORDER[name] = m + 1;
+function monthOrder(month: 'long' | 'short') {
+  const format = new Intl.DateTimeFormat(undefined, { month });
+  return new Map(Array.from({ length: 12 }, (_, index) => [
+    format.format(new Date(2000, index, 1)).toLowerCase(), index + 1,
+  ] as const));
 }
+
+const MONTH_ORDER = monthOrder('long');
+const SHORT_MONTH_ORDER = monthOrder('short');
 const DOW_ORDER: Record<string, number> = {};
 for (let d = 0; d < 7; d++) {
   const date = new Date(2000, 0, 2 + d); // Jan 2 2000 = Sunday
@@ -112,9 +115,11 @@ for (let d = 0; d < 7; d++) {
 // Pivot and filter keys are strings. Keep padding private to their lexical sort.
 export function dimSortKey(val: string, dim: string): string {
   if (!val) return '';
-  if (isIntegerDateFeature(getFeature(dim))) return val.padStart(4, '0');
-  if (dim.endsWith(':month')) {
-    const n = MONTH_ORDER[val.toLowerCase()];
+  const feature = getFeature(dim);
+  if (isIntegerDateFeature(feature)) return val.padStart(4, '0');
+  if (feature === 'month' || feature === 'monthshort') {
+    const order = feature === 'monthshort' ? SHORT_MONTH_ORDER : MONTH_ORDER;
+    const n = order.get(val.toLowerCase());
     return n !== undefined ? String(n).padStart(2, '0') : val.toLowerCase();
   }
   if (dim.endsWith(':dayofweek')) {

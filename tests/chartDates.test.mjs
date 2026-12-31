@@ -21,6 +21,16 @@ const rows = (...entries) => entries.map(([date, value]) => ({ date, value: Stri
 const columns = (type = 'date') => [{ path: 'date', label: 'Date', type }];
 const plot = (config, data, type = 'date') => buildPlotData(config, data, resolve, { getColumnPaths: () => columns(type) });
 
+test('short month labels sort in calendar order across years', () => {
+  const data = rows(['2023-12-01', 2], ['2024-08-01', 3], ['2024-01-01', 4], ['2023-01-02', 5]);
+  const format = new Intl.DateTimeFormat(undefined, { month: 'short' });
+  assert.deepEqual(plot(chart({ xColumn: 'date:monthshort' }), data).data, [
+    { x: format.format(new Date(2024, 0, 1)), values: [9] },
+    { x: format.format(new Date(2024, 7, 1)), values: [3] },
+    { x: format.format(new Date(2024, 11, 1)), values: [2] },
+  ]);
+});
+
 for (const type of ['date', 'datetime']) {
   test(`${type} month/day combines years and sorts on a leap-year calendar`, () => {
     const suffix = type === 'datetime' ? 'T12:00:00' : '';
