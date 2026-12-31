@@ -423,8 +423,8 @@ function ChartConfigEditor(props: ChartConfigModalProps | ReportChartConfigProps
           </div>
           {draft.type === 'pie' && <>
             <label className="chart-config-checkbox">
-              <input type="checkbox" checked={!!draft.showPieValue}
-                onChange={event => set('showPieValue', event.target.checked || undefined)} />
+              <input type="checkbox" checked={draft.showPieValue ?? !!draft.groupBy}
+                onChange={event => set('showPieValue', event.target.checked)} />
               Show value
             </label>
             <label className="chart-config-checkbox">

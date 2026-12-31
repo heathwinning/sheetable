@@ -387,47 +387,6 @@ function ReportPivotTable({ config, colDefs, rowData, totalRow, cumulative }: Pi
 
 // ── Chart Renderer ────────────────────────────────────────────────────────────
 
-interface PieKey {
-  name: string;
-  fill: string;
-}
-
-function SplitPieLegend({ categories, segments, order }: {
-  categories: PieKey[];
-  segments: (PieKey & { parent: number; subcategory: string })[];
-  order: ChartConfig['legendOrder'];
-}) {
-  const width = useChartWidth() ?? 0;
-  const height = useChartHeight() ?? 0;
-  const side = width >= 380 && width >= height * 1.15;
-  const children = group(segments, segment => segment.parent);
-  function ordered<T>(items: T[], label: (item: T) => string) {
-    if (order === 'plot') return items;
-    if (order === 'reverse') return items.toReversed();
-    return items.toSorted((a, b) => label(a).localeCompare(label(b)) * (order === 'desc' ? -1 : 1));
-  }
-  const parents = ordered([...children.keys()], index => categories[index].name);
-  const entry = (color: string, label: string) => (
-    <div className="pie-key-entry"><span style={{ backgroundColor: color }} />{label}</div>
-  );
-  return <Legend
-    layout={side ? 'vertical' : 'horizontal'}
-    align={side ? 'right' : 'center'}
-    verticalAlign={side ? 'middle' : 'bottom'}
-    wrapperStyle={side ? { maxWidth: '38%' } : undefined}
-    content={() => <div className={side ? 'pie-key' : 'pie-key pie-key-bottom'} style={{ maxHeight: side ? height : height * 0.35, flexDirection: side ? 'column' : 'row' }}>
-      {parents.map(index => (
-        <div key={index} className="pie-key-group">
-          {entry(categories[index].fill, categories[index].name)}
-          {ordered(children.get(index)!, item => item.subcategory).map(segment => (
-            <div key={segment.subcategory}>{entry(segment.fill, segment.subcategory)}</div>
-          ))}
-        </div>
-      ))}
-    </div>}
-  />;
-}
-
 function ChartLegend({ labels, order, report }: {
   labels: string[];
   order: ChartConfig['legendOrder'];
@@ -762,20 +721,41 @@ const ChartRendererInner: React.FC<{
   };
 
   if (config.type === 'pie') {
-    const label = config.showPieValue || config.showPiePercentage ? (slice: PieLabelRenderProps) => {
+    const split = config.groupBy;
+    const showValue = config.showPieValue ?? !!split;
+    const label = split || showValue || config.showPiePercentage ? (slice: PieLabelRenderProps) => {
       const { value, percent, fill } = slice;
       if (!percent || value <= 0) return null;
+      const lines = [
+        split && slice.name,
+        showValue && formatValue(value, config),
+        config.showPiePercentage && percentFormat.format(percent),
+      ].filter(Boolean);
       const viewBox = { ...slice, clockWise: slice.endAngle < slice.startAngle };
       const color = tinycolor.mostReadable(fill ?? '', ['#111', '#fff']).toHexString();
-      const offset = config.showPieValue && config.showPiePercentage ? 7 : 0;
       return (
         <g fontSize={12} fontWeight={600} pointerEvents="none">
-          {config.showPieValue && <Label viewBox={viewBox} position="inside" dy={-offset} fill={color} value={formatValue(value, config)} />}
-          {config.showPiePercentage && <Label viewBox={viewBox} position="inside" dy={offset} fill={color} value={percentFormat.format(percent)} />}
+          {lines.map((line, index) => (
+            <Label key={index} viewBox={viewBox} position="inside" fill={color}
+              dy={(index - (lines.length - 1) / 2) * 14} value={String(line)} />
+          ))}
         </g>
       );
     } : false;
-    const split = config.groupBy;
+    const outerLabel = ({ payload, value, percent, x, y, textAnchor }: PieLabelRenderProps) => {
+      if (!percent || value <= 0) return null;
+      const parts = [
+        payload.subcategory,
+        showValue && formatValue(value, config),
+        config.showPiePercentage && percentFormat.format(percent),
+      ];
+      return (
+        <text x={x} y={y} textAnchor={textAnchor} dominantBaseline="central"
+          fill="var(--color-text)" fontSize={12} pointerEvents="none">
+          {parts.filter(Boolean).join(' · ')}
+        </text>
+      );
+    };
     const rings = split ? splitPieData(data) : undefined;
     const pieData = data.map((d, i) => ({
       name: fmtDimVal(String(d.x), config.xColumn),
@@ -790,13 +770,12 @@ const ChartRendererInner: React.FC<{
     }));
     return (
       <ResponsiveContainer width="100%" height="100%">
-        <PieChart>
+        <PieChart margin={split ? { left: 100, right: 100, top: 24, bottom: 24 } : undefined}>
           <Pie {...outline} label={label} labelLine={false} isAnimationActive={false} data={pieData} dataKey="value" nameKey="name" outerRadius={split ? '54%' : '70%'} />
-          {outer && <Pie {...outline} label={label} labelLine={false} isAnimationActive={false} data={outer} dataKey="value" nameKey="name"
+          {outer && <Pie {...outline} label={outerLabel} labelLine isAnimationActive={false} data={outer} dataKey="value" nameKey="name"
             innerRadius="55%" outerRadius="88%" />}
           <Tooltip formatter={tooltipFormatter} contentStyle={tooltipStyle} />
-          {outer ? <SplitPieLegend categories={pieData} segments={outer} order={config.legendOrder} />
-            : <ChartLegend labels={pieData.map(entry => entry.name)} order={config.legendOrder} report={report} />}
+          {!outer && <ChartLegend labels={pieData.map(entry => entry.name)} order={config.legendOrder} report={report} />}
         </PieChart>
       </ResponsiveContainer>
     );
