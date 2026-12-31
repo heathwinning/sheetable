@@ -61,14 +61,17 @@ export interface ChartDatum {
 
 // Keep each parent's children contiguous so both pies share angular boundaries.
 export function splitPieData(data: ChartDatum[]) {
-  const outer: { parent: number; series: number; value: number }[] = [];
-  const inner = data.map(({ values }, parent) => {
-    const children = values.flatMap((value, series) =>
+  const childrenByParent = data.map(({ values }, parent) => {
+    return values.flatMap((value, series) =>
       value !== null && value > 0 && Number.isFinite(value) ? [{ parent, series, value }] : []);
-    for (const child of children) outer.push(child);
-    return sum(children, slice => slice.value);
   });
-  return { inner, outer };
+  const inner = childrenByParent.map(children => sum(children, slice => slice.value));
+  const parentOrder = inner.map((_, parent) => parent).sort((a, b) => inner[b] - inner[a]);
+  const parentPositions = Array<number>(data.length);
+  parentOrder.forEach((parent, position) => { parentPositions[parent] = position; });
+  const outer = childrenByParent.flat().sort((a, b) =>
+    parentPositions[a.parent] - parentPositions[b.parent] || b.value - a.value);
+  return { inner, outer, parentOrder };
 }
 
 // Report colors follow the full source domain, while the plotted order remains

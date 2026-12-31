@@ -61,17 +61,38 @@ test('split pies keep repeated and sparse subcategories under their parent slice
   assert.deepEqual(plot.seriesKeys, ['West', 'East', 'North']);
   assert.deepEqual(splitPieData(plot.data), {
     inner: [2, 4, 3],
+    parentOrder: [1, 2, 0],
     outer: [
-      { parent: 0, series: 0, value: 2 },
       { parent: 1, series: 0, value: 2 },
       { parent: 1, series: 1, value: 2 },
       { parent: 2, series: 2, value: 3 },
+      { parent: 0, series: 0, value: 2 },
+    ],
+  });
+});
+
+test('split pie subcategories sort by total within each parent slice', () => {
+  assert.deepEqual(splitPieData([
+    { x: 'A', values: [8, 2] },
+    { x: 'B', values: [7, 3] },
+    { x: 'C', values: [8, 4, 5] },
+  ]), {
+    inner: [10, 10, 17],
+    parentOrder: [2, 0, 1],
+    outer: [
+      { parent: 2, series: 0, value: 8 },
+      { parent: 2, series: 2, value: 5 },
+      { parent: 2, series: 1, value: 4 },
+      { parent: 0, series: 0, value: 8 },
+      { parent: 0, series: 1, value: 2 },
+      { parent: 1, series: 0, value: 7 },
+      { parent: 1, series: 1, value: 3 },
     ],
   });
 });
 
 test('split pie totals include only drawable segments and preserve parent indices', () => {
   assert.deepEqual(splitPieData([{ x: 'A', values: [0, null] }, { x: 'B', values: [-2, 5] }]), {
-    inner: [0, 5], outer: [{ parent: 1, series: 1, value: 5 }],
+    inner: [0, 5], parentOrder: [1, 0], outer: [{ parent: 1, series: 1, value: 5 }],
   });
 });

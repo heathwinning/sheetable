@@ -757,17 +757,25 @@ const ChartRendererInner: React.FC<{
       );
     };
     const rings = split ? splitPieData(data) : undefined;
-    const pieData = data.map((d, i) => ({
-      name: fmtDimVal(String(d.x), config.xColumn),
-      value: rings?.inner[i] ?? d.values[0] ?? 0,
+    const parentOrder = rings?.parentOrder ?? data.map((_, i) => i);
+    const parentPosition = new Map(parentOrder.map((parent, position) => [parent, position]));
+    const pieData = parentOrder.map(i => ({
+      name: fmtDimVal(String(data[i].x), config.xColumn),
+      value: rings?.inner[i] ?? data[i].values[0] ?? 0,
       fill: colorAt(i),
     }));
-    const outer = split && rings?.outer.map(({ parent, series, value }) => ({
-      parent, subcategory: fmtDimVal(seriesKeys[series], split),
-      name: `${pieData[parent].name} → ${fmtDimVal(seriesKeys[series], split)}`,
-      value,
-      fill: interpolateRgb(pieData[parent].fill, '#fff')(0.12 + 0.48 * series / Math.max(1, seriesKeys.length - 1)),
-    }));
+    const outer = split && rings?.outer.map(({ parent, series, value }) => {
+      const position = parentPosition.get(parent);
+      if (position === undefined) throw new Error('Pie ring data references an unknown parent');
+      const parentSlice = pieData[position];
+      return {
+        parent: position,
+        subcategory: fmtDimVal(seriesKeys[series], split),
+        name: `${parentSlice.name} → ${fmtDimVal(seriesKeys[series], split)}`,
+        value,
+        fill: interpolateRgb(parentSlice.fill, '#fff')(0.12 + 0.48 * series / Math.max(1, seriesKeys.length - 1)),
+      };
+    });
     return (
       <ResponsiveContainer width="100%" height="100%">
         <PieChart margin={split ? { left: 100, right: 100, top: 24, bottom: 24 } : undefined}>
