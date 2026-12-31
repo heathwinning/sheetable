@@ -165,13 +165,38 @@ test('hidden totals preserve the values with one or no column dimensions', () =>
 });
 
 const { TableContext } = await server.ssrLoadModule('/src/reportTableView.ts');
-function renderOrdered(rows, overrides, keys) {
+function renderOrdered(rows, overrides, keys, columnLabels) {
   const config = chart({ tablePercentChange: true, ...overrides });
   const source = JSON.stringify([config.id, config.table, config.tableRows, config.tableColumns]);
-  const view = { source, filters: {}, columnOrder: keys.map(key => JSON.stringify(key)) };
+  const view = { source, filters: {}, columnOrder: keys.map(key => JSON.stringify(key)), columnLabels };
   return renderToStaticMarkup(React.createElement(TableContext.Provider, { value: { view } },
     React.createElement(ReportChart, { config, state: stateFor(rows) })));
 }
+
+test('custom labels follow reordered change and total columns without changing values', () => {
+  const rows = [
+    { item: 'A', year: '2023', amount: '10' },
+    { item: 'A', year: '2024', amount: '15' },
+    { item: 'B', year: '2023', amount: '20' },
+    { item: 'B', year: '2024', amount: '25' },
+  ];
+  const keys = [['_dim_0', 'Item'], ['_total', 'Total'], ['_change', '2024', '% change'],
+    ['_col', '2024'], ['_col', '2023']];
+  const labels = {
+    [JSON.stringify(['_total', 'Total'])]: 'All years',
+    [JSON.stringify(['_change', '2024', '% change'])]: 'Yearly growth',
+  };
+  const original = renderOrdered(rows, {}, keys);
+  const renamed = renderOrdered(rows, {}, keys, labels);
+  assert.match(renamed, />All years</);
+  assert.match(renamed, />Yearly growth</);
+  assert.deepEqual(bodyRows(renamed), bodyRows(original));
+  assert.deepEqual(bodyRows(renamed), [
+    ['A', '25', formatPercent(0.5), '15', '10'],
+    ['B', '45', formatPercent(0.25), '25', '20'],
+    ['Total', '70', formatPercent(1 / 3), '40', '30'],
+  ]);
+});
 
 test('manual order moves changes independently and keeps years, comparisons and footer aligned', () => {
   const html = renderOrdered([

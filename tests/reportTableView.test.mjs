@@ -132,3 +132,17 @@ test('report column orders accept unique keys and ignore removed columns', async
   assert.deepEqual(reportTableColumns(columns, { ...view, columnOrder: ['old', 'value'] }), [columns[1], columns[0]]);
   assert.equal(reportTableColumns(columns, view), columns);
 });
+
+test('report column labels accept nonblank strings and reject malformed labels', () => {
+  for (const type of ['Table', 'Chart']) {
+    const valid = columnLabels => isReportDefinition({ version: 1, data: { root: { props: {} },
+      content: [{ type, props: { id: 'p', title: '', chart: 'pivot', table: 'Sales',
+        view: { ...view, columnLabels } } }] } });
+    assert.equal(valid({}), true);
+    assert.equal(valid({ value: 'Revenue', '["_total","Total"]': 'All years' }), true);
+    for (const invalid of [null, [], 'Revenue', { value: '' }, { value: '   ' },
+      { value: null }, { value: 42 }, { value: ['Revenue'] }]) {
+      assert.equal(valid(invalid), false, `${type} should reject ${JSON.stringify(invalid)}`);
+    }
+  }
+});

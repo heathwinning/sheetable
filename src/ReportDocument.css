@@ -450,8 +450,18 @@
   text-align: start;
   overflow-wrap: anywhere;
 }
-.report-header-tools button:nth-child(2) { flex: 1 1 min-content; }
-.report-pivot .report-header-tools button:nth-child(2) { min-width: min-content; overflow-wrap: normal; }
+.report-header-tools .report-column-sort { flex: 1 1 min-content; }
+.report-pivot .report-header-tools .report-column-sort { min-width: min-content; overflow-wrap: normal; }
+.report-header-tools .report-column-name {
+  width: 12ch;
+  min-width: 6ch;
+  flex: 1 1 auto;
+  padding: 3px;
+  border-radius: 4px;
+  background: var(--report-paper);
+  color: var(--report-ink);
+  outline: 2px solid var(--report-ink);
+}
 .report-header-tools button:hover { background: var(--color-border); }
 .report-header-tools button[aria-pressed="true"] { background: var(--report-ink); color: var(--report-paper); }
 .report-column-filter { width: min(340px, 94vw); margin: auto; max-height: 90dvh; overflow: auto; }

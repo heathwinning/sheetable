@@ -291,10 +291,11 @@ function ReportPivotTable({ config, colDefs, rowData, totalRow }: {
     const fieldType = numeric ? field.replace(/_\d+$/, '') : field;
     let key = JSON.stringify([fieldType, ...keyPath]);
     // A flat value column is the same column with or without its % change neighbour.
-    // Preserve the older grouped key if it already carries a sort, filter, format or custom order.
+    // Preserve the older grouped key if it already carries a sort, filter, format, label or custom order.
     if (fieldType === '_col' && !path.length) {
       const grouped = JSON.stringify([fieldType, label, 'Total']);
-      key = view?.sort?.key === grouped || view?.filters[grouped] || view?.formats?.[grouped] || view?.columnOrder?.includes(grouped)
+      key = view?.sort?.key === grouped || view?.filters[grouped] || view?.formats?.[grouped]
+        || view?.columnLabels?.[grouped] || view?.columnOrder?.includes(grouped)
         ? grouped : JSON.stringify([fieldType, label]);
     }
     const isTotal = fieldType === '_total' || fieldType === '_subtotal';

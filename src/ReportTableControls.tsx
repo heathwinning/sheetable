@@ -164,30 +164,62 @@ export function ReportHeader<T>({ column, rows, source, rowSpan }: {
   const [open, setOpen] = useState(false);
   const [formatOpen, setFormatOpen] = useState(false);
   const id = useId();
-  const { key, label } = column;
+  const [renaming, setRenaming] = useState(false);
+  const { key } = column;
+  const custom = view?.columnLabels && Object.hasOwn(view.columnLabels, key) ? view.columnLabels[key] : undefined;
+  const label = custom ?? column.label;
+  const name = custom ?? column.description ?? label;
+  function rename(value: string) {
+    setRenaming(false);
+    const next = value.trim();
+    if (!update || next === label || (!next && !custom)) return;
+    const columnLabels = { ...view?.columnLabels, [key]: next };
+    if (!next || next === column.label) delete columnLabels[key];
+    update({ ...view, source, filters, columnLabels });
+  }
   const dir = view?.sort?.key === key ? view.sort.dir : undefined;
   const filters = view?.filters ?? {};
   const values = Object.hasOwn(filters, key) ? filters[key] : [];
   const sort: ReportTableView['sort'] = dir === 'desc' ? undefined : { key, dir: dir ? 'desc' : 'asc' };
   return <th scope="col" rowSpan={rowSpan} aria-sort={dir && (dir === 'asc' ? 'ascending' : 'descending')}>
-    {!update ? label : <HeaderTools columnKey={key} name={column.description ?? label}>
-      <button type="button" aria-label={`Sort by ${label}`} onClick={() => update({ ...view, source, filters, sort })}>
-        {label}&nbsp;<span aria-hidden>{dir === 'asc' ? '↑' : dir === 'desc' ? '↓' : '↕'}</span>
-      </button>
+    {!update ? label : <HeaderTools columnKey={key} name={name}>
+      {renaming ? <input className="report-column-name" aria-label={`Column name for ${column.description ?? column.label}`}
+        title="Clear to restore the original heading" placeholder={column.label} defaultValue={label}
+        autoFocus onFocus={event => event.currentTarget.select()}
+        onBlur={event => rename(event.currentTarget.value)}
+        onKeyDown={event => {
+          event.stopPropagation();
+          if (event.nativeEvent.isComposing) return;
+          if (event.key === 'Enter' || event.key === 'Escape') {
+            event.preventDefault();
+            if (event.key === 'Escape') event.currentTarget.value = label;
+            event.currentTarget.blur();
+          }
+        }} /> : <>
+        <button type="button" className="report-column-sort" aria-label={`Sort by ${label}`} onClick={() => update({ ...view, source, filters, sort })}>
+          {label}&nbsp;<span aria-hidden>{dir === 'asc' ? '↑' : dir === 'desc' ? '↓' : '↕'}</span>
+        </button>
+        <button type="button" title={`Rename ${name} (clear to reset)`} aria-label={`Rename ${name}`}
+          onClick={() => setRenaming(true)}>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" aria-hidden>
+            <path d="M2 14l3.5-.8 8.3-8.3a1.9 1.9 0 0 0-2.7-2.7L2.8 10.5 2 14ZM9.5 3.8l2.7 2.7" />
+          </svg>
+        </button>
+      </>}
       <button type="button" aria-label={`Filter ${label}`} aria-pressed={!!values.length} aria-haspopup="dialog"
         onClick={() => setOpen(true)}>
         <svg width="14" height="14" viewBox="0 0 16 16" fill={values.length ? 'currentColor' : 'none'} stroke="currentColor" strokeLinejoin="round" strokeWidth="1.5" aria-hidden>
           <path d="M1 2h14L9.5 8v5l-3 1V8Z" />
         </svg>
       </button>
-      <button type="button" title={`Format ${column.description ?? label}`} aria-label={`Format ${column.description ?? label}`} aria-haspopup="dialog"
+      <button type="button" title={`Format ${name}`} aria-label={`Format ${name}`} aria-haspopup="dialog"
         aria-pressed={!!column.format && column.format.type !== 'off'} onClick={() => setFormatOpen(true)}>
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden>
           <path d="M8 1.5a6.5 6.5 0 0 0 0 13h1a1.4 1.4 0 0 0 1-2.4 1.2 1.2 0 0 1 .9-2h1.5a2 2 0 0 0 2-2A6.5 6.5 0 0 0 8 1.5Z" />
           <path d="M4.5 6h.1m3-2h.1m3.3 1.5h.1M4 9h.1" strokeLinecap="round" />
         </svg>
       </button>
-      {formatOpen && <ColumnFormatDialog column={column} onClose={() => setFormatOpen(false)}
+      {formatOpen && <ColumnFormatDialog column={{ ...column, description: name }} onClose={() => setFormatOpen(false)}
         onApply={format => update({ ...view, source, filters, formats: { ...view?.formats, [key]: format } })} />}
       {open && createPortal(
         <dialog ref={dialog => { if (dialog && !dialog.open) dialog.showModal(); }}
