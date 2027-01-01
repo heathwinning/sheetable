@@ -13,7 +13,8 @@ import { ChartDirection, ChartPalette } from './reportChartTheme';
 import { newChart } from './newChart';
 import { createContext, useContext, useMemo, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
-import { AutoField, createUsePuck, FieldLabel, Puck, registerOverlayPortal, Render, useGetPuck } from '@puckeditor/core';
+import { createPortal } from 'react-dom';
+import { AutoField, createUsePuck, FieldLabel, fieldsPlugin, Puck, registerOverlayPortal, Render, useGetPuck } from '@puckeditor/core';
 import type { ComponentConfig, Config, ConfigParams, Field } from '@puckeditor/core';
 import { REPORT_GRID_CHILD_TYPES, reportGridCells } from '../shared/reportGrid';
 import type { ReportGridCell, ReportGridLayout } from '../shared/reportGrid';
@@ -33,7 +34,7 @@ import { columnFormat, columnStyle, reportPaletteOptions } from './reportChartCo
 import '@puckeditor/core/puck.css';
 import './ReportDocument.css';
 
-const ReportContext = createContext<{ bookId: string; state: UseAppStateReturn } | null>(null);
+const ReportContext = createContext<{ bookId: string; state: UseAppStateReturn; editorActions?: HTMLElement | null } | null>(null);
 
 function useReport() {
   const report = useContext(ReportContext);
@@ -722,21 +723,40 @@ const config: ReportConfig = {
   },
 };
 
-const editorOverrides = { headerActions: () => <></> };
+function ReportEditor({ children }: { children: ReactNode }) {
+  const { editorActions } = useReport();
+  const chartSelected = useReportPuck(({ selectedItem }) => selectedItem?.type === 'Chart');
+  const open = useReportPuck(({ appState: { ui } }) => ui.leftSideBarVisible && ui.plugin.current === 'fields');
+  const dispatch = useReportPuck(state => state.dispatch);
+  return <>
+    {children}
+    {editorActions && chartSelected && createPortal(
+      <button type="button" className="btn-primary btn-sm report-chart-toggle" aria-expanded={open}
+        onClick={() => dispatch({ type: 'setUi', ui: open ? { leftSideBarVisible: false } : {
+          plugin: { current: 'fields' }, leftSideBarVisible: true, mobilePanelExpanded: true,
+        } })}>
+        {open ? 'Close settings' : 'Chart settings'}
+      </button>, editorActions)}
+  </>;
+}
 
-export function ReportDocument({ state, bookId, data, editing, onChange }: {
+const editorPlugins = [fieldsPlugin({ label: 'Settings' })];
+const editorOverrides = { headerActions: () => <></>, puck: ReportEditor };
+
+export function ReportDocument({ state, bookId, data, editing, editorActions, onChange }: {
   state: UseAppStateReturn;
   bookId: string;
   data: ReportData;
   editing?: boolean;
+  editorActions?: HTMLElement | null;
   onChange?: (data: ReportData) => void;
 }) {
   return (
-    <ReportContext.Provider value={{ state, bookId }}>
+    <ReportContext.Provider value={{ state, bookId, editorActions }}>
       {editing ? (
         <Puck config={config} metadata={{ workbook: { tableIds: state.tableIds, getSchema: state.getSchema } }}
           data={data} onChange={onChange} overrides={editorOverrides}
-          headerTitle="Report designer"
+          headerTitle="Report designer" height="100%" plugins={editorPlugins}
           viewports={[{ width: 794, height: 'auto', label: 'A4' }, { width: 390, height: 'auto', label: 'Mobile' }]} />
       ) : <Render config={config} data={data} />}
     </ReportContext.Provider>

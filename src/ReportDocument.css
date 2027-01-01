@@ -28,7 +28,48 @@
 .report-error { color: var(--color-danger); }
 
 .report-editor { flex: 1; min-height: 0; overflow: hidden; }
-.report-editor > div { height: 100%; }
+.report-toolbar .report-chart-toggle { display: none; }
+.report-toolbar .report-full-screen { display: inline-flex; align-items: center; gap: 6px; }
+
+/* Match Puck's breakpoint for the bottom settings panel. */
+@media (width < 638px) {
+  .report-toolbar { padding: 6px 10px; gap: 6px; }
+  .report-toolbar-title { flex-basis: 100%; }
+  .report-toolbar-actions { gap: 6px; }
+  .report-toolbar-actions .btn-sm { min-height: 40px; padding-inline: 8px; }
+  .report-toolbar .report-chart-toggle { display: inline-block; }
+}
+
+@media screen {
+  .app:has(.report-workspace[data-full-screen="window"]) :is(.app-header, .app-shell > :not(.app-main)),
+  .report-workspace[data-full-screen] .report-toolbar-title,
+  .report-workspace[data-full-screen] .report-toolbar-actions > :not(.report-full-screen) {
+    display: none;
+  }
+  .report-workspace[data-full-screen] { background: var(--color-bg); }
+  .report-workspace[data-full-screen] .report-preview { padding: 0; }
+  .report-workspace[data-full-screen] .report-paper { width: 100%; min-height: 100%; }
+  .report-workspace[data-full-screen] :is(.report-toolbar, .report-toolbar-actions) { display: contents; }
+  .report-workspace[data-full-screen] .report-full-screen {
+    position: fixed;
+    top: calc(12px + env(safe-area-inset-top));
+    right: calc(12px + env(safe-area-inset-right));
+    z-index: 10;
+    min-height: 44px;
+    padding-inline: 14px;
+    border-radius: 999px;
+    box-shadow: 0 2px 12px #0003;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .report-workspace[data-full-screen] .report-full-screen:is([data-visible="true"], :focus-visible) {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .report-workspace[data-full-screen] .report-full-screen { transition: opacity 150ms; }
+  }
+}
 
 /* Puck's semantic tokens inherit into its editor controls and canvas chrome. */
 @media (prefers-color-scheme: dark) {

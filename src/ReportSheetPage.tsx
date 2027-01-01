@@ -125,12 +125,61 @@ function ReportWorkspace({ state, bookId, bookPath, initial }: Props & { initial
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
+  const [editorActions, setEditorActions] = useState<HTMLDivElement | null>(null);
+  const [fullScreen, setFullScreen] = useState<'native' | 'window' | null>(null);
+  const [showExit, setShowExit] = useState(false);
+  const workspaceRef = useRef<HTMLElement>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   const pending = useRef(false);
   const reportDeleted = useRef(false);
   const canEdit = state.activeBookRole === 'owner' || state.activeBookRole === 'editor';
   const editing = canEdit && params.get('edit') === '1';
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved.definition.data);
+
+  useEffect(() => {
+    function syncFullScreen() {
+      setFullScreen(document.fullscreenElement === workspaceRef.current ? 'native' : null);
+    }
+    function exitOnEscape(event: KeyboardEvent) {
+      if (event.key === 'Escape') setFullScreen(null);
+    }
+    document.addEventListener('fullscreenchange', syncFullScreen);
+    if (fullScreen === 'window') document.addEventListener('keydown', exitOnEscape);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullScreen);
+      document.removeEventListener('keydown', exitOnEscape);
+    };
+  }, [fullScreen]);
+
+  useEffect(() => {
+    if (!showExit) return;
+    const timer = window.setTimeout(() => setShowExit(false), 4000);
+    return () => window.clearTimeout(timer);
+  }, [showExit]);
+
+  async function toggleFullScreen() {
+    const workspace = workspaceRef.current;
+    if (!workspace) return;
+    setShowExit(false);
+    if (fullScreen === 'window') {
+      setFullScreen(null);
+      return;
+    }
+    if (document.fullscreenElement === workspace) {
+      await document.exitFullscreen().catch(() => setError('Could not exit full screen. Press Escape to exit.'));
+      return;
+    }
+    if (!document.fullscreenEnabled) {
+      setFullScreen('window');
+      return;
+    }
+    try {
+      await workspace.requestFullscreen();
+    } catch {
+      // Embedded browsers and some phones only support filling the current window.
+      setFullScreen('window');
+    }
+  }
 
   const blocker = useBlocker(({ currentLocation, nextLocation }) =>
     dirty && !reportDeleted.current && currentLocation.pathname !== nextLocation.pathname,
@@ -212,7 +261,7 @@ function ReportWorkspace({ state, bookId, bookPath, initial }: Props & { initial
   }
 
   return (
-    <main className="report-workspace">
+    <main className="report-workspace" ref={workspaceRef} data-full-screen={fullScreen}>
       {dirty && <ReportUnloadGuard />}
       {blocker.state === 'blocked' && <DiscardDraftDialog onStay={blocker.reset} onLeave={blocker.proceed} />}
       <div className="report-toolbar">
@@ -221,7 +270,7 @@ function ReportWorkspace({ state, bookId, bookPath, initial }: Props & { initial
           {dirty && <span>Unsaved changes</span>}
           {status && !dirty && <span role="status">{status}</span>}
         </div>
-        <div className="report-toolbar-actions">
+        <div className="report-toolbar-actions" ref={editing ? setEditorActions : null}>
           {editing ? (
             <>
               <button className="btn-secondary btn-sm" onClick={() => setEditing(false)}>Preview</button>
@@ -232,6 +281,13 @@ function ReportWorkspace({ state, bookId, bookPath, initial }: Props & { initial
               {canEdit && <button className="btn-primary btn-sm" onClick={() => setEditing(true)}>Edit report</button>}
               {canEdit && dirty && <button className="btn-secondary btn-sm" disabled={busy}
                 onClick={() => save(draft)}>Save report</button>}
+              <button type="button" className="btn-secondary btn-sm report-full-screen" data-visible={showExit}
+                onClick={() => void toggleFullScreen()}>
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
+                  <path d={fullScreen ? 'M1 5h4V1m6 0v4h4M1 11h4v4m6 0v-4h4' : 'M1 6V1h5m4 0h5v5M1 10v5h5m4 0h5v-5'} />
+                </svg>
+                {fullScreen ? 'Exit full screen' : 'Full screen'}
+              </button>
               <button className="btn-secondary btn-sm" onClick={() => void print()}>Print / Save PDF</button>
               {canEdit && (
                 <>
@@ -248,10 +304,11 @@ function ReportWorkspace({ state, bookId, bookPath, initial }: Props & { initial
       {busy && <div className="report-operation" role="status">Saving changes…</div>}
       {editing ? (
         <div className="report-editor">
-          <ReportDocument state={state} bookId={bookId} data={draft} editing onChange={setDraft} />
+          <ReportDocument state={state} bookId={bookId} data={draft} editing editorActions={editorActions} onChange={setDraft} />
         </div>
       ) : (
-        <div className="report-preview" ref={previewRef}>
+        <div className="report-preview" ref={previewRef}
+          onClick={fullScreen ? () => setShowExit(visible => !visible) : undefined}>
           <ReportDocument state={state} bookId={bookId} data={draft} />
         </div>
       )}
