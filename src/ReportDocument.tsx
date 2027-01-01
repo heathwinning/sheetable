@@ -11,7 +11,7 @@ import { ReportChartConfig } from './ChartConfigModal';
 import { defaultReportPalette } from '../shared/reportPalettes';
 import { ChartDirection, ChartPalette } from './reportChartTheme';
 import { newChart } from './newChart';
-import { createContext, useContext, useMemo, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AutoField, createUsePuck, FieldLabel, fieldsPlugin, Puck, registerOverlayPortal, Render, useGetPuck } from '@puckeditor/core';
@@ -723,18 +723,29 @@ const config: ReportConfig = {
   },
 };
 
+const mobileChartSettings = {
+  plugin: { current: 'fields' }, leftSideBarVisible: true, mobilePanelExpanded: true,
+};
+
 function ReportEditor({ children }: { children: ReactNode }) {
   const { editorActions } = useReport();
-  const chartSelected = useReportPuck(({ selectedItem }) => selectedItem?.type === 'Chart');
+  const chartSelection = useReportPuck(({ selectedItem, appState }) =>
+    selectedItem?.type === 'Chart' ? appState.ui.itemSelector : null);
   const open = useReportPuck(({ appState: { ui } }) => ui.leftSideBarVisible && ui.plugin.current === 'fields');
   const dispatch = useReportPuck(state => state.dispatch);
+
+  // Puck issues a fresh selector on each tap, including a second tap on the same chart.
+  useEffect(() => {
+    if (chartSelection && window.matchMedia('(width < 638px)').matches) {
+      dispatch({ type: 'setUi', ui: mobileChartSettings });
+    }
+  }, [chartSelection, dispatch]);
+
   return <>
     {children}
-    {editorActions && chartSelected && createPortal(
+    {editorActions && chartSelection && createPortal(
       <button type="button" className="btn-primary btn-sm report-chart-toggle" aria-expanded={open}
-        onClick={() => dispatch({ type: 'setUi', ui: open ? { leftSideBarVisible: false } : {
-          plugin: { current: 'fields' }, leftSideBarVisible: true, mobilePanelExpanded: true,
-        } })}>
+        onClick={() => dispatch({ type: 'setUi', ui: open ? { leftSideBarVisible: false } : mobileChartSettings })}>
         {open ? 'Close settings' : 'Chart settings'}
       </button>, editorActions)}
   </>;
