@@ -723,30 +723,33 @@ const config: ReportConfig = {
   },
 };
 
-const mobileChartSettings = {
+const mobileSettings = {
   plugin: { current: 'fields' }, leftSideBarVisible: true, mobilePanelExpanded: true,
 };
 
 function ReportEditor({ children }: { children: ReactNode }) {
   const { editorActions } = useReport();
-  const chartSelection = useReportPuck(({ selectedItem, appState }) =>
-    selectedItem?.type === 'Chart' ? appState.ui.itemSelector : null);
+  const editableSelection = useReportPuck(({ selectedItem, appState }) => {
+    if (!selectedItem || !appState.ui.itemSelector) return null;
+    const fields = config.components[selectedItem.type]?.fields;
+    return fields && Object.keys(fields).length ? appState.ui.itemSelector : null;
+  });
   const open = useReportPuck(({ appState: { ui } }) => ui.leftSideBarVisible && ui.plugin.current === 'fields');
   const dispatch = useReportPuck(state => state.dispatch);
 
-  // Puck issues a fresh selector on each tap, including a second tap on the same chart.
+  // Puck issues a fresh selector on each tap, including a second tap on the same block.
   useEffect(() => {
-    if (chartSelection && window.matchMedia('(width < 638px)').matches) {
-      dispatch({ type: 'setUi', ui: mobileChartSettings });
+    if (editableSelection && window.matchMedia('(width < 638px)').matches) {
+      dispatch({ type: 'setUi', ui: mobileSettings });
     }
-  }, [chartSelection, dispatch]);
+  }, [editableSelection, dispatch]);
 
   return <>
     {children}
-    {editorActions && chartSelection && createPortal(
-      <button type="button" className="btn-primary btn-sm report-chart-toggle" aria-expanded={open}
-        onClick={() => dispatch({ type: 'setUi', ui: open ? { leftSideBarVisible: false } : mobileChartSettings })}>
-        {open ? 'Close settings' : 'Chart settings'}
+    {editorActions && editableSelection && createPortal(
+      <button type="button" className="btn-primary btn-sm report-settings-toggle" aria-expanded={open}
+        onClick={() => dispatch({ type: 'setUi', ui: open ? { leftSideBarVisible: false } : mobileSettings })}>
+        {open ? 'Close settings' : 'Block settings'}
       </button>, editorActions)}
   </>;
 }

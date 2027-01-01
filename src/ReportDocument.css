@@ -28,7 +28,7 @@
 .report-error { color: var(--color-danger); }
 
 .report-editor { flex: 1; min-height: 0; overflow: hidden; }
-.report-toolbar .report-chart-toggle { display: none; }
+.report-toolbar .report-settings-toggle { display: none; }
 .report-toolbar .report-full-screen { display: inline-flex; align-items: center; gap: 6px; }
 
 /* Match Puck's breakpoint for the bottom settings panel. */
@@ -37,7 +37,7 @@
   .report-toolbar-title { flex-basis: 100%; }
   .report-toolbar-actions { gap: 6px; }
   .report-toolbar-actions .btn-sm { min-height: 40px; padding-inline: 8px; }
-  .report-toolbar .report-chart-toggle { display: inline-block; }
+  .report-toolbar .report-settings-toggle { display: inline-block; }
 }
 
 @media screen {
