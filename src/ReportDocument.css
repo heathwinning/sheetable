@@ -236,7 +236,7 @@
 .report-paper[data-typography="serif"] { --report-display: Georgia, 'Times New Roman', serif; }
 .report-paper[data-typography="sans"] { --report-display: system-ui, sans-serif; }
 .report-paper[data-spacing="compact"] { --report-padding: clamp(14px, 4vw, 38px); --report-gap: 17px; }
-.report-content > * + *, .report-content [data-puck-dropzone] > [data-puck-component] + [data-puck-component] {
+.report-content > div > * + *, .report-content [data-puck-dropzone] > [data-puck-component] + [data-puck-component] {
   margin-block-start: var(--report-gap);
 }
 
